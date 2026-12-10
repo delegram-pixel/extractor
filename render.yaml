@@ -1,3 +1,5 @@
+# BACKUP ONLY: the primary host is Hugging Face Spaces (free, no card).
+# Keep this file so Render remains a working fallback. See HOSTING.md.
 services:
   - type: web
     name: yt-username-extractor

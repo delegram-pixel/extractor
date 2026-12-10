@@ -65,17 +65,42 @@ The web dashboard is served at **http://127.0.0.1:8000** and opens automatically
 
 ## 🌍 Host It Online (no installs for your users)
 
-The project ships with a `Dockerfile`, a `Procfile`, and a Render blueprint, so
-you can put it on a public URL once and share that link — visitors only need a
-browser (desktop or phone).
+> **Primary host: Hugging Face Spaces** (free, no credit card).
+> **Render is kept as a backup** — do not delete `render.yaml`.
+> The full reasoning and comparison live in [`HOSTING.md`](HOSTING.md); read it
+> before changing hosting.
 
-### Render (free, easiest)
+The project ships with a `Dockerfile`, a Hugging Face deploy helper, a Render
+blueprint, and a `Procfile`, so you can put it on a public URL once and share
+that link — visitors only need a browser (desktop or phone).
+
+### Hugging Face Spaces (primary — free, no card)
+1. Create a free account at [huggingface.co](https://huggingface.co).
+2. Create a **Docker** Space: [huggingface.co/new-space](https://huggingface.co/new-space)
+   → name it (e.g. `yt-username-extractor`), SDK **Docker**, hardware **CPU basic (free)**, **Public**.
+3. Create a **Write** access token: Settings → Access Tokens → New token.
+4. From this repo, push the deploy tree to the Space:
+
+   ```bash
+   ./deploy/huggingface/deploy.sh https://huggingface.co/spaces/<your-user>/<space-name>
+   ```
+
+   When git prompts: username = your HF username, password = the access token.
+5. Watch the build on the Space page. Your URL will look like
+   `https://<your-user>-<space-name>.hf.space`.
+
+> The deploy script assembles a clean Space repo (it adds the required HF
+> frontmatter) and force-pushes it. The GitHub README stays untouched.
+> Free Spaces sleep after long inactivity (~48 h) and wake on the next visit.
+
+### Render (backup — may require a card)
 1. Push this repository to GitHub.
 2. On [render.com](https://render.com): **New → Blueprint**, pick this repo, and apply. Render reads `render.yaml` automatically.
 3. Share the generated `https://<your-service>.onrender.com` URL.
 
-> Render's free tier sleeps after inactivity; the first visit may take ~30–60s
-> to wake up. Upgrading or using another host removes that delay.
+> Render's free tier sleeps after 15 minutes; the first visit may take ~30–60s
+> to wake up. Render may ask for a card for verification. It remains a valid
+> fallback and supports custom domains.
 
 ### Railway / Fly.io / any Docker host
 - **Railway:** New Project → Deploy from GitHub; it detects the `Dockerfile`.
@@ -92,7 +117,7 @@ browser (desktop or phone).
 | `PORT` | `8000` | Port to listen on (set automatically by most hosts). |
 | `HOST` | `0.0.0.0` when `PORT` is set, else `127.0.0.1` | Bind address. |
 | `OPEN_BROWSER` | `0` when deployed, else `1` | Auto-open a local browser on startup. |
-| `MAX_LIMIT` | `0` (unlimited) | Hard cap on usernames per request; `render.yaml` sets `5000`. |
+| `MAX_LIMIT` | `0` (unlimited) | Hard cap on usernames per request; public setups use `5000`. |
 | `RATE_LIMIT_PER_MIN` | `60` | Per-IP requests/minute for `/api/stream` and `/api/download`; `0` disables. |
 
 ### Phone support
@@ -162,9 +187,11 @@ yt-comment-extractor/
 ├── start.bat            # 1-click Windows Web App launcher
 ├── cli.bat              # Quick terminal runner (Windows)
 ├── Dockerfile           # Container image for any hosting platform
-├── render.yaml          # Render.com blueprint (free tier)
+├── deploy/huggingface/  # Primary deploy path (Space frontmatter + push script)
+├── render.yaml          # Render.com blueprint — kept as backup
 ├── Procfile             # Generic PaaS start command
 ├── requirements.txt     # Python package manifest
+├── HOSTING.md           # Why HF is primary and Render is kept
 └── README.md            # Documentation
 ```
 

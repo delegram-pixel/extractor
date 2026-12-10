@@ -13,8 +13,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY . .
 
-# Run as a non-root user.
-RUN useradd --create-home appuser
+# Run as a non-root user (UID 1000 matches Hugging Face Spaces' runtime user).
+RUN useradd --uid 1000 --create-home appuser
 USER appuser
 
 EXPOSE 8000
