@@ -1,78 +1,126 @@
 # Hosting decision
 
-**Primary host: Hugging Face Spaces (Docker, free)**
-**Kept as backup: Render (free blueprint) — do not delete `render.yaml`.**
+**Primary host: Back4App Containers (Docker, free, no credit card).**
+**Backup 1: Render (free blueprint) — kept working, do not delete `render.yaml`.**
+**Backup 2: Hugging Face Spaces — kept for optional use, but Docker Spaces now require PRO.**
 
 Last decided: December 2026.
 
 ---
 
-## Why Hugging Face is primary
+## The goal
 
-- **No credit card.** Hugging Face public Docker Spaces are free without a
-  payment method. Render routes billing through Stripe and may ask for a card;
-  Nigerian naira cards and some virtual dollar cards were declined during
-  verification (issuer/3DS/AVS checks), which blocked deployment.
-- **The goal is a shareable link.** Visitors should open a URL on any phone or
-  desktop and use the app without installing anything. HF Spaces does that.
-- **Same code.** The app is already containerised (`Dockerfile`), so no rewrite
-  was needed.
+Put this app on a public URL so anyone can use it from a browser — desktop or
+phone — with **no installs** and **no credit card** on our side. The URL is the
+product; visitors should never have to set anything up.
 
-## Why Render is still in the repo
+---
 
-`render.yaml`, `Procfile`, and the `Dockerfile` remain fully working. Keep them
-for when one of these matters:
+## Timeline of what we tried (and why we moved)
 
-- A **working USD card** becomes available (Render's free plan is still $0).
-- You want a **custom domain** (free with Render; HF free uses `*.hf.space`).
-- You want **faster cold starts** (Render sleeps after 15 min; HF free Spaces
-  sleep after roughly 48 h — but HF's wake-up is usually similar or slower).
-- You prefer Render's dashboard/logs/workflow.
+1. **Render free blueprint (first attempt).**
+   - Right idea: connect GitHub, get a URL, `render.yaml` does the config.
+   - Blocker: Render asked for a card for verification, and the card was
+     rejected with *"card number is not correct"* even though it was correct.
+     This is the common Nigerian-card failure: Stripe/issuer declines a
+     naira-only or incompletely-enabled international card and surfaces it as a
+     generic "incorrect card" error.
+   - Verdict: **kept as a backup**, not deleted. It still works the moment a
+     valid USD/international card is available.
 
-If you switch to Render, follow the Render section in `README.md`. No code
-changes are needed.
+2. **Hugging Face Spaces (second attempt).**
+   - Chosen because public Docker Spaces were free with **no card**.
+   - Blocker: as of this decision (Dec 2026) the HF UI marks **Gradio and Docker
+     Spaces as paid** — only **Static Spaces** are free. A static Space cannot
+     run this FastAPI backend. HF is therefore **not viable for free** here.
+   - Verdict: **keep the helper** (`deploy/huggingface/`) for anyone who has HF
+     PRO, but it is **not** the primary path.
 
-## Tradeoffs of the current choice (HF)
+3. **Back4App Containers (current primary).**
+   - Free plan: **$0**, **no credit card required**, **Docker from GitHub**,
+     **256 MB RAM / 0.25 CPU / 100 GB transfer**, USA region.
+   - Our measured footprint is **~56 MB RSS**, so 256 MB is comfortable.
+   - Runs the existing `Dockerfile` and FastAPI backend unchanged, so SSE
+     streaming and the extraction work as they do locally.
 
-| Topic | Hugging Face Spaces (free) | Render (free) |
-|---|---|---|
-| Card | Not required | Sometimes required |
-| URL | `https://<user>-<space>.hf.space` | `https://<service>.onrender.com` |
-| Custom domain | No (free tier) | Yes |
-| Sleep | ~48 h idle | 15 min idle |
-| Visibility | Space code is public | Repo is already public |
-| Deploy | `deploy/huggingface/deploy.sh` | GitHub push (Blueprint) |
-| Resources | 2 vCPU / 16 GB, shared | 0.5 CPU / 512 MB |
-| Always-on | No | No ($7/mo to upgrade) |
+---
+
+## Why Back4App is primary
+
+- **No card.** That was the hard requirement after Render.
+- **Runs the real backend.** No rewrite, no proxy, no static-only limitation.
+- **GitHub deploy.** Point it at `delegram-pixel/extractor`, branch `main`, and
+  it builds the `Dockerfile`.
+- **Free tier fits.** ~56 MB RSS vs 256 MB limit; a single small service.
+- **Port 8080** matches Back4App's sample convention, so `Dockerfile` defaults
+  to 8080 (overridable via `PORT`, which Render still sets).
+
+## Why Render stays in the repo
+
+Keep `render.yaml`, `Procfile`, and the `Dockerfile` fully working. Switch when:
+
+- A **working USD/international card** becomes available (free plan is still $0).
+- You want a **custom domain** (Render supports it; Back4App free uses a
+  generated subdomain).
+- You prefer Render's dashboard/logs or faster wake-up (Render sleeps after 15
+  min; Back4App free containers also sleep/scale to zero on inactivity).
+
+If you switch to Render, follow the Render section in `README.md`. **No code
+changes are needed.**
+
+## Why the Hugging Face files stay
+
+`deploy/huggingface/` still works **if** you have HF PRO. It is not deleted
+because it costs nothing to keep and documents the HF path. **Do not treat it as
+free** — Docker Spaces require a paid plan now.
+
+---
+
+## Comparison
+
+| Topic | Back4App Containers (free) | Render (free) | Hugging Face Docker (paid now) |
+|---|---|---|---|
+| Card | **Not required** | Sometimes required | Not required, but **PRO needed** |
+| Cost | $0 | $0 (card may be requested) | PRO subscription |
+| Deploy | GitHub → Docker build | GitHub → Blueprint | `deploy/huggingface/deploy.sh` |
+| Resources | 0.25 CPU / 256 MB / 100 GB | ~0.5 CPU / 512 MB | 2 vCPU / 16 GB shared (paid) |
+| Region | USA | Choose region | Shared |
+| Sleep | Scales to zero on idle | 15 min idle | ~48 h idle |
+| Custom domain | No (free) | Yes | No (free) |
+| Runs our backend | **Yes** | Yes | Yes |
+
+---
 
 ## Things to remember
 
-- The HF Space's `README.md` needs YAML frontmatter (`sdk: docker`,
-  `app_port: 8000`). That is why the deploy script uses
-  `deploy/huggingface/README.md` instead of the GitHub README — the GitHub
-  README stays clean.
-- **Never delete `render.yaml`**, even while using HF. It is the fallback and
-  documents the Render setup.
-- HF runs the container as a non-root user (UID 1000); the `Dockerfile`
-  already creates `appuser` for this.
-- Both hosts are cloud/datacenter IPs, so YouTube may rate-limit extraction
-  regardless of the platform. That is a network issue, not an app bug.
-- The in-app controls work the same on both hosts: `MAX_LIMIT` and
-  `RATE_LIMIT_PER_MIN` are environment variables. Set them in the HF Space's
-  **Settings → Variables and secrets** if you want the same public caps as
-  `render.yaml` (`MAX_LIMIT=5000`, `RATE_LIMIT_PER_MIN=60`).
+- **Never delete `render.yaml`.** It is the fallback and documents the Render
+  setup. A comment at the top of the file says exactly this.
+- **HF Docker ≠ free anymore.** Only Static Spaces are free; our app needs
+  Docker. See the note in `deploy/huggingface/deploy.sh`.
+- **Port:** `Dockerfile` defaults to **8080** (Back4App convention). Render's
+  start command overrides with `$PORT`; local Docker maps `-p 8000:8080`.
+- **Environment variables** (set in the host dashboard):
+  - `MAX_LIMIT=1000` — hard cap per request (safe for the 256 MB free tier).
+  - `RATE_LIMIT_PER_MIN=60` — per-IP throttle on `/api/stream` and
+    `/api/download`.
+- **Cloud IPs can be rate-limited by YouTube.** If a hosted instance returns
+  empty results while local runs work, it is a network/IP issue, not a bug.
+- **UID 1000** is used for the runtime user, which keeps the image compatible
+  with HF Spaces if that path is ever paid for.
 
-## How to deploy to HF (short version)
+---
 
-1. Create a free account at <https://huggingface.co>.
-2. Create a **Docker** Space, public, CPU basic (free).
-3. Create a **Write** access token (Settings → Access Tokens).
-4. From this repo:
+## How to deploy to Back4App (short version)
 
-   ```bash
-   ./deploy/huggingface/deploy.sh https://huggingface.co/spaces/<user>/<space>
-   ```
-
-5. Watch the build on the Space page and share the `*.hf.space` URL.
+1. Sign up at <https://www.back4app.com> (no card for the free plan).
+2. **Containers → New App → Web Deployment → Connect GitHub**, authorize the
+   `delegram-pixel/extractor` repo.
+3. Configure:
+   - Branch: `main`
+   - Root directory: `/`
+   - Dockerfile: `Dockerfile`
+   - Port: `8080`
+4. Add env vars `MAX_LIMIT=1000` and `RATE_LIMIT_PER_MIN=60`.
+5. Deploy, then share the generated `https://<app>.b4a.app`-style URL.
 
 Full instructions are in `README.md`.

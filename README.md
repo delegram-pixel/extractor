@@ -65,33 +65,35 @@ The web dashboard is served at **http://127.0.0.1:8000** and opens automatically
 
 ## 🌍 Host It Online (no installs for your users)
 
-> **Primary host: Hugging Face Spaces** (free, no credit card).
-> **Render is kept as a backup** — do not delete `render.yaml`.
-> The full reasoning and comparison live in [`HOSTING.md`](HOSTING.md); read it
-> before changing hosting.
+> **Primary host: Back4App Containers** (free, no credit card, runs Docker).
+> **Backups:** Render (may require a card) and Hugging Face Spaces (Docker now
+> requires paid PRO). Do not delete `render.yaml`.
+> The full reasoning, timeline, and comparison live in [`HOSTING.md`](HOSTING.md);
+> read it before changing hosting.
 
-The project ships with a `Dockerfile`, a Hugging Face deploy helper, a Render
-blueprint, and a `Procfile`, so you can put it on a public URL once and share
+The project ships with a `Dockerfile`, a Render blueprint, a `Procfile`, and a
+Hugging Face deploy helper, so you can put it on a public URL once and share
 that link — visitors only need a browser (desktop or phone).
 
-### Hugging Face Spaces (primary — free, no card)
-1. Create a free account at [huggingface.co](https://huggingface.co).
-2. Create a **Docker** Space: [huggingface.co/new-space](https://huggingface.co/new-space)
-   → name it (e.g. `yt-username-extractor`), SDK **Docker**, hardware **CPU basic (free)**, **Public**.
-3. Create a **Write** access token: Settings → Access Tokens → New token.
-4. From this repo, push the deploy tree to the Space:
+### Back4App Containers (primary — free, no card)
+1. Sign up at [back4app.com](https://www.back4app.com) — the free Containers plan
+   does **not** require a credit card.
+2. In the dashboard: **Containers → New App → Web Deployment → Connect GitHub**,
+   then authorize the `delegram-pixel/extractor` repository.
+3. Configure the app:
+   - **Branch:** `main`
+   - **Root directory:** `/`
+   - **Dockerfile:** `Dockerfile`
+   - **Port:** `8080`
+4. Add environment variables (App → Settings):
+   - `MAX_LIMIT=1000`
+   - `RATE_LIMIT_PER_MIN=60`
+5. Deploy. Back4App builds the `Dockerfile` and gives you a public HTTPS URL to
+   share.
 
-   ```bash
-   ./deploy/huggingface/deploy.sh https://huggingface.co/spaces/<your-user>/<space-name>
-   ```
-
-   When git prompts: username = your HF username, password = the access token.
-5. Watch the build on the Space page. Your URL will look like
-   `https://<your-user>-<space-name>.hf.space`.
-
-> The deploy script assembles a clean Space repo (it adds the required HF
-> frontmatter) and force-pushes it. The GitHub README stays untouched.
-> Free Spaces sleep after long inactivity (~48 h) and wake on the next visit.
+> Free plan: 0.25 CPU / 256 MB RAM / 100 GB transfer, USA region. The app uses
+> ~56 MB, so it fits comfortably. Free containers scale down when idle and take
+> a few seconds to wake on the next visit.
 
 ### Render (backup — may require a card)
 1. Push this repository to GitHub.
@@ -102,19 +104,32 @@ that link — visitors only need a browser (desktop or phone).
 > to wake up. Render may ask for a card for verification. It remains a valid
 > fallback and supports custom domains.
 
+### Hugging Face Spaces (optional — Docker now requires PRO)
+The `deploy/huggingface/` helper still works, but Hugging Face now marks
+Gradio/Docker Spaces as paid; only Static Spaces are free, and this app needs a
+backend. Use this path only if you have HF PRO:
+
+```bash
+./deploy/huggingface/deploy.sh https://huggingface.co/spaces/<your-user>/<space-name>
+```
+
+The script assembles a clean Space repo (with the required HF frontmatter) and
+force-pushes it, so the GitHub README stays untouched. The Space URL looks like
+`https://<your-user>-<space-name>.hf.space`.
+
 ### Railway / Fly.io / any Docker host
 - **Railway:** New Project → Deploy from GitHub; it detects the `Dockerfile`.
 - **Fly.io:** `fly launch` (accept the Dockerfile) then `fly deploy`.
 - **Anywhere with Docker:**
   ```bash
   docker build -t yt-extractor .
-  docker run -p 8000:8000 -e RATE_LIMIT_PER_MIN=60 -e MAX_LIMIT=5000 yt-extractor
+  docker run -p 8000:8080 -e RATE_LIMIT_PER_MIN=60 -e MAX_LIMIT=5000 yt-extractor
   ```
 
 ### Server environment variables
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORT` | `8000` | Port to listen on (set automatically by most hosts). |
+| `PORT` | `8000` local, `8080` in Docker | Port to listen on (hosts set it automatically). |
 | `HOST` | `0.0.0.0` when `PORT` is set, else `127.0.0.1` | Bind address. |
 | `OPEN_BROWSER` | `0` when deployed, else `1` | Auto-open a local browser on startup. |
 | `MAX_LIMIT` | `0` (unlimited) | Hard cap on usernames per request; public setups use `5000`. |
@@ -186,12 +201,12 @@ yt-comment-extractor/
 ├── cli.sh               # 1-click launcher for Linux / macOS (CLI)
 ├── start.bat            # 1-click Windows Web App launcher
 ├── cli.bat              # Quick terminal runner (Windows)
-├── Dockerfile           # Container image for any hosting platform
-├── deploy/huggingface/  # Primary deploy path (Space frontmatter + push script)
+├── Dockerfile           # Container image (defaults to port 8080 for Back4App)
+├── deploy/huggingface/  # Optional HF deploy helper (Docker Spaces need PRO now)
 ├── render.yaml          # Render.com blueprint — kept as backup
 ├── Procfile             # Generic PaaS start command
 ├── requirements.txt     # Python package manifest
-├── HOSTING.md           # Why HF is primary and Render is kept
+├── HOSTING.md           # Why Back4App is primary; Render + HF kept as backups
 └── README.md            # Documentation
 ```
 

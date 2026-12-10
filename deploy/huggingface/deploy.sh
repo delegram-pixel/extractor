@@ -2,6 +2,11 @@
 #
 # Deploy this app to a Hugging Face Docker Space.
 #
+# NOTE: Hugging Face now marks Docker Spaces as a PAID (PRO) feature; only
+# Static Spaces are free. This app needs a Python backend, so it cannot run as
+# a free static Space. Use this helper only if you have HF PRO. The primary
+# free host is Back4App Containers — see HOSTING.md and the README.
+#
 # The Space repo needs README.md frontmatter (sdk: docker, app_port), which we
 # don't want in the GitHub README. So this script assembles a clean deploy tree
 # in a temp directory and force-pushes it to the Space repository.
