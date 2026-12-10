@@ -87,6 +87,29 @@ that link — visitors only need a browser (desktop or phone).
 > to wake up. Set a **spend limit** in Render → Billing now that a card is on
 > file. Upgrading that one service to Starter ($7/mo) removes the sleep.
 
+#### Render needs a YouTube API key
+
+YouTube blocks Render's datacenter IPs for its public comment endpoint, so
+Render deployments must use the official YouTube Data API v3. It is free within
+quota and does **not** need a credit card:
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create
+   a project (any name).
+2. **APIs & Services → Library** → search **YouTube Data API v3** → **Enable**.
+3. **APIs & Services → Credentials → Create credentials → API key**.
+4. (Recommended) Edit the key → **API restrictions** → restrict it to
+   **YouTube Data API v3**.
+5. In Render: your service → **Environment** → add `YOUTUBE_API_KEY` with that
+   value → **Save** (this redeploys).
+
+> Free quota is 10,000 units/day. Fetching a page of up to 100 comments costs
+> 1 unit, so the free quota covers roughly 1,000,000 comments/day. The key is
+> used server-side and is never sent to visitors.
+
+If `YOUTUBE_API_KEY` is not set, the app falls back to YouTube's public
+InnerTube endpoint — which works from home/residential IPs but is blocked on
+Render.
+
 ### Back4App Containers (backup — free, no card)
 The free plan needs no credit card, but Back4App's automated security review
 currently blocks this repo before building. Once that is resolved (or for a
@@ -133,6 +156,7 @@ force-pushes it, so the GitHub README stays untouched. The Space URL looks like
 | `OPEN_BROWSER` | `0` when deployed, else `1` | Auto-open a local browser on startup. |
 | `MAX_LIMIT` | `0` (unlimited) | Hard cap on usernames per request; public setups use `5000`. |
 | `RATE_LIMIT_PER_MIN` | `60` | Per-IP requests/minute for `/api/stream` and `/api/download`; `0` disables. |
+| `YOUTUBE_API_KEY` | *(empty)* | Optional server-side YouTube Data API v3 key. **Required on Render** (its IPs are blocked by the public endpoint). Free quota, no card. |
 
 ### Phone support
 The dashboard is fully responsive (stacked inputs, touch-sized buttons,

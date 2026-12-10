@@ -18,3 +18,8 @@ services:
         value: "5000"
       - key: RATE_LIMIT_PER_MIN
         value: "60"
+      # Required on Render: its datacenter IPs are blocked by YouTube's public
+      # comment endpoint, so the app uses the official YouTube Data API v3.
+      # Set this in the Render dashboard (Blueprint will prompt for it).
+      - key: YOUTUBE_API_KEY
+        sync: false

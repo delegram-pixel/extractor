@@ -75,6 +75,28 @@ phone — with **no installs**. Visitors should never have to set anything up.
 > Set a **spend limit** in Render → Billing (e.g. $0 or a low number) so a
 > misconfiguration cannot turn into an unexpected charge.
 
+## Render's IP block and the API key (important)
+
+YouTube blocks Render's datacenter IPs for its public comment endpoint. Proof
+from the deployed instance: metadata (oEmbed) works, but `youtubei/v1/next`
+returns **403** with or without a key; the same requests work from a home IP.
+
+Therefore Render **must** use the official **YouTube Data API v3**:
+
+- The server reads `YOUTUBE_API_KEY` from the environment and uses it for every
+  request that does not supply its own key.
+- The key is free within quota, does **not** need a credit card, and is never
+  exposed to visitors.
+- Free quota: 10,000 units/day. A page of up to 100 comment threads costs 1
+  unit, so ~1,000,000 comments/day in theory.
+- Without the key, the app falls back to the public InnerTube endpoint, which
+  works locally/from home but fails on Render.
+
+Create it at <https://console.cloud.google.com>: enable **YouTube Data API v3**
+→ **Credentials → Create credentials → API key** (optionally restrict it to
+that API). Then add `YOUTUBE_API_KEY` in Render → Environment. `render.yaml`
+declares the variable with `sync: false`, so the value is never committed.
+
 ## Why the other hosts stay in the repo
 
 - **Back4App** (`Dockerfile`, port 8080): free, no card, and a good backup if
@@ -116,6 +138,8 @@ Keep all of them working — switching hosts should never require code changes.
   - `MAX_LIMIT=5000` — hard cap per request.
   - `RATE_LIMIT_PER_MIN=60` — per-IP throttle on `/api/stream` and
     `/api/download`.
+  - `YOUTUBE_API_KEY` — **required on Render**; set the value in the Render
+    dashboard (declared with `sync: false`, so it is not in the repo).
   - `PYTHON_VERSION=3.12.7`.
 - **Port:** Render sets `PORT`; the start command uses `--port $PORT`. The
   `Dockerfile` defaults to 8080 only for Docker hosts (Back4App/HF/local
