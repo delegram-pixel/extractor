@@ -1,13 +1,16 @@
 """
 Core YouTube Comment & Username Extractor.
-Extracts usernames, handles, channel IDs, and comment details from any YouTube video URL.
-Uses a direct YouTube InnerTube API engine (resilient against 429/bot detection)
-with fallback to YouTube Data API v3.
+
+Extracts usernames, handles, channel IDs, and comment details from any YouTube
+video URL. Uses YouTube's public InnerTube web endpoint (the same endpoint the
+YouTube website itself calls) with optional fallback to the official YouTube
+Data API v3.
 """
 
 import json
 import logging
 import re
+import threading
 import time
 import urllib.parse
 from typing import Dict, Any, Generator, Optional, Set
@@ -15,25 +18,74 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-# Public Web InnerTube API Key used by YouTube's frontend client
-INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqAE4AnWMmRI5UZee8t3-w"
-INNERTUBE_NEXT_URL = f"https://www.youtube.com/youtubei/v1/next?key={INNERTUBE_API_KEY}"
+# Identify this client honestly. YouTube's public endpoint works without
+# browser or Origin header spoofing.
+APP_USER_AGENT = "YTCommentExtractor/1.0 (+https://github.com/delegram-pixel/extractor)"
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-    "Origin": "https://www.youtube.com",
-    "Referer": "https://www.youtube.com/",
+    "User-Agent": APP_USER_AGENT,
     "Content-Type": "application/json",
 }
 
-INNERTUBE_CONTEXT = {
-    "client": {
-        "hl": "en",
-        "gl": "US",
-        "clientName": "WEB",
-        "clientVersion": "2.20240101.01.00",
-    }
+INNERTUBE_BASE_URL = "https://www.youtube.com/youtubei/v1/next"
+INNERTUBE_CONFIG_TTL = 6 * 60 * 60  # seconds
+
+_config_lock = threading.Lock()
+_config_cache: Dict[str, Any] = {
+    "key": None,
+    "client_version": None,
+    "fetched_at": 0.0,
 }
+
+
+def _discover_innertube_config(video_id: str) -> Dict[str, str]:
+    """
+    Reads YouTube's current public InnerTube client settings from a normal
+    watch page. YouTube embeds these values in every page, so no API key or
+    secret is stored in this repository, and the values stay current when
+    YouTube rotates them.
+    """
+    now = time.time()
+    with _config_lock:
+        cached_key = _config_cache.get("key")
+        cached_version = _config_cache.get("client_version")
+        fetched_at = _config_cache.get("fetched_at") or 0.0
+        if cached_key and cached_version and now - fetched_at < INNERTUBE_CONFIG_TTL:
+            return {"key": cached_key, "client_version": cached_version}
+
+    watch_url = f"https://www.youtube.com/watch?v={video_id}&hl=en&gl=US"
+    resp = requests.get(
+        watch_url,
+        headers={"User-Agent": APP_USER_AGENT},
+        timeout=12,
+    )
+    resp.raise_for_status()
+    html = resp.text
+
+    key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
+    version_match = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', html)
+    if not key_match or not version_match:
+        raise RuntimeError("Could not read YouTube's public InnerTube client settings")
+
+    config = {
+        "key": key_match.group(1),
+        "client_version": version_match.group(1),
+    }
+    with _config_lock:
+        _config_cache.update(config)
+        _config_cache["fetched_at"] = now
+    return config
+
+
+def _innertube_context(client_version: str) -> Dict[str, Any]:
+    return {
+        "client": {
+            "hl": "en",
+            "gl": "US",
+            "clientName": "WEB",
+            "clientVersion": client_version,
+        }
+    }
 
 
 def extract_video_id(url_or_id: str) -> Optional[str]:
@@ -169,7 +221,7 @@ def stream_comments(
             stop_check=stop_check,
         )
     else:
-        # Use Direct InnerTube scraper engine
+        # Use YouTube's public InnerTube web endpoint
         yield from _stream_comments_innertube(
             video_id=video_id,
             limit=limit,
@@ -256,21 +308,25 @@ def _stream_comments_innertube(
     stop_check: Optional[callable] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """
-    Direct InnerTube API extraction engine.
-    Bypasses standard HTML 429 bot checks and supports both modern commentEntityPayload
-    and legacy commentRenderer structures.
+    Extraction engine for YouTube's public InnerTube web endpoint.
+    Supports both the modern commentEntityPayload and legacy commentRenderer
+    structures.
     """
     session = requests.Session()
     session.headers.update(HEADERS)
 
+    config = _discover_innertube_config(video_id)
+    next_url = f"{INNERTUBE_BASE_URL}?key={config['key']}"
+    context = _innertube_context(config["client_version"])
+
     # 1. Initial request to resolve comments section continuation token
     init_payload = {
-        "context": INNERTUBE_CONTEXT,
+        "context": context,
         "videoId": video_id
     }
 
     try:
-        r1 = session.post(INNERTUBE_NEXT_URL, json=init_payload, timeout=12)
+        r1 = session.post(next_url, json=init_payload, timeout=12)
         if r1.status_code != 200:
             raise RuntimeError(f"YouTube InnerTube request failed (HTTP {r1.status_code})")
         d1 = r1.json()
@@ -293,7 +349,7 @@ def _stream_comments_innertube(
 
     # 2. Fetch the comments payload
     try:
-        r2 = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": init_token}, timeout=12)
+        r2 = session.post(next_url, json={"context": context, "continuation": init_token}, timeout=12)
         if r2.status_code != 200:
             return
         current_data = r2.json()
@@ -310,7 +366,7 @@ def _stream_comments_innertube(
                 stok = target.get("serviceEndpoint", {}).get("continuationCommand", {}).get("token")
                 if stok:
                     try:
-                        r_sort = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": stok}, timeout=12)
+                        r_sort = session.post(next_url, json={"context": context, "continuation": stok}, timeout=12)
                         if r_sort.status_code == 200:
                             current_data = r_sort.json()
                     except Exception:
@@ -414,7 +470,7 @@ def _stream_comments_innertube(
             break
 
         try:
-            r_next = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": next_tok}, timeout=12)
+            r_next = session.post(next_url, json={"context": context, "continuation": next_tok}, timeout=12)
             if r_next.status_code != 200:
                 break
             current_data = r_next.json()

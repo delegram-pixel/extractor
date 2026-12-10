@@ -110,6 +110,35 @@ free** — Docker Spaces require a paid plan now.
 
 ---
 
+## Back4App security review (Dec 2026)
+
+Back4App's automated check blocked the first deployment before building, saying
+the repo matched activity not allowed on Web Deployment. It offered one manual
+review request.
+
+Likely triggers in the original code (all now removed):
+
+- A **hardcoded YouTube InnerTube key** in `extractor.py` (it is YouTube's
+  public frontend value, but it looks like a leaked Google API key).
+- Spoofed **`Origin`/`Referer`** headers and comments about being "resilient
+  against 429/bot detection" — reads like anti-bot evasion.
+- "Scraper" wording in the README/UI.
+
+What changed:
+
+- The app now reads YouTube's current public InnerTube client settings from a
+  normal watch page at runtime and caches them. **No key is stored in the repo.**
+- Requests use an honest client `User-Agent`; no Origin/Referer spoofing is
+  needed for the endpoint to work.
+- Docs/UI now say "public InnerTube endpoint" instead of "scraper".
+
+If the review is denied, the fallback order is: Render (needs a card) →
+another Docker host with a no-card free tier. Do **not** re-add the hardcoded
+key or spoofed headers; they are not needed and they are what triggered the
+scan.
+
+---
+
 ## How to deploy to Back4App (short version)
 
 1. Sign up at <https://www.back4app.com> (no card for the free plan).

@@ -11,3 +11,5 @@ youtube_usernames_*.txt
 .env
 .env.*
 README.md
+HOSTING.md
+deploy

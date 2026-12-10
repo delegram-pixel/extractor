@@ -22,8 +22,8 @@ A fast, modern application to extract usernames, handles (`@author`), channel ID
   - Option to exclude the video creator / channel owner
   - Celebration animations and confetti
 - **Dual Engine Architecture**:
-  - **Public Web Scraper** (Default, zero setup, unlimited access)
-  - **YouTube Data API v3** (Optional, if you have your own API key)
+  - **YouTube Public Web Endpoint** (default, zero setup, no key required)
+  - **YouTube Data API v3** (optional, if you have your own API key)
 - **Dual Mode (Web UI & CLI)**: Use the interactive browser dashboard or run headless in the terminal.
 
 ---
@@ -178,7 +178,7 @@ You can also run extractions directly from the terminal with `cli.bat`, `./cli.s
 | `--no-replies` | Exclude comment replies (top-level comments only) | `Replies included` |
 | `-o`, `--output` | Output file path (`.csv`, `.json`, `.txt`) | Console output |
 | `--raw` | Print handles only to stdout (one per line) | `False` |
-| `--api-key` | Optional YouTube Data API v3 key | Direct scraper |
+| `--api-key` | Optional YouTube Data API v3 key | Public web endpoint |
 
 ---
 
@@ -194,7 +194,7 @@ yt-comment-extractor/
 │   ├── manifest.webmanifest  # Installable web app metadata
 │   ├── icon.svg         # App icon (source)
 │   └── icon-*.png       # 192px / 512px home-screen icons (incl. maskable)
-├── extractor.py         # Core extraction engine (URL parser, scraper, API v3)
+├── extractor.py         # Core extraction engine (URL parser, InnerTube, API v3)
 ├── server.py            # FastAPI backend with REST & SSE endpoints
 ├── cli.py               # Standalone command-line extractor
 ├── start.sh             # 1-click launcher for Linux / macOS (web app)

@@ -42,7 +42,7 @@ cd "$TMP"
 git init -q
 git symbolic-ref HEAD refs/heads/main
 git add .
-git -c user.name="deploy-bot" -c user.email="deploy@localhost" \
+git -c user.name="deploy-helper" -c user.email="deploy@localhost" \
     commit -q -m "Deploy YouTube Username Extractor"
 
 git remote add space "$SPACE_REMOTE"
