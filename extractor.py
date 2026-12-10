@@ -1,0 +1,508 @@
+"""
+Core YouTube Comment & Username Extractor.
+Extracts usernames, handles, channel IDs, and comment details from any YouTube video URL.
+Uses a direct YouTube InnerTube API engine (resilient against 429/bot detection)
+with fallback to YouTube Data API v3.
+"""
+
+import json
+import re
+import time
+import urllib.parse
+from typing import Dict, Any, Generator, Optional, Set
+import requests
+
+# Public Web InnerTube API Key used by YouTube's frontend client
+INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqAE4AnWMmRI5UZee8t3-w"
+INNERTUBE_NEXT_URL = f"https://www.youtube.com/youtubei/v1/next?key={INNERTUBE_API_KEY}"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+    "Origin": "https://www.youtube.com",
+    "Referer": "https://www.youtube.com/",
+    "Content-Type": "application/json",
+}
+
+INNERTUBE_CONTEXT = {
+    "client": {
+        "hl": "en",
+        "gl": "US",
+        "clientName": "WEB",
+        "clientVersion": "2.20240101.01.00",
+    }
+}
+
+
+def extract_video_id(url_or_id: str) -> Optional[str]:
+    """
+    Extracts the 11-character YouTube video ID from various URL formats or returns raw ID.
+    Supports:
+      - https://www.youtube.com/watch?v=VIDEO_ID
+      - https://youtu.be/VIDEO_ID
+      - https://www.youtube.com/shorts/VIDEO_ID
+      - https://www.youtube.com/embed/VIDEO_ID
+      - https://m.youtube.com/watch?v=VIDEO_ID
+      - Raw 11-char ID
+    """
+    if not url_or_id:
+        return None
+    url_or_id = url_or_id.strip()
+
+    # Raw 11-character ID
+    if re.fullmatch(r"[a-zA-Z0-9_-]{11}", url_or_id):
+        return url_or_id
+
+    patterns = [
+        r"(?:v=|\/v\/|youtu\.be\/|\/embed\/|\/shorts\/|\?v=)([a-zA-Z0-9_-]{11})",
+        r"[?&]v=([a-zA-Z0-9_-]{11})",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, url_or_id)
+        if match:
+            return match.group(1)
+
+    # Parse query params if standard URL
+    try:
+        parsed = urllib.parse.urlparse(url_or_id)
+        query = urllib.parse.parse_qs(parsed.query)
+        if "v" in query and len(query["v"][0]) == 11:
+            return query["v"][0]
+        parts = [p for p in parsed.path.split("/") if p]
+        if parts:
+            last = parts[-1]
+            if len(last) == 11 and re.fullmatch(r"[a-zA-Z0-9_-]{11}", last):
+                return last
+    except Exception:
+        pass
+
+    return None
+
+
+def get_video_info(url_or_id: str) -> Dict[str, Any]:
+    """
+    Fetches public video metadata (title, author, thumbnail) via YouTube oEmbed.
+    Fast, reliable, and requires no API key.
+    """
+    video_id = extract_video_id(url_or_id)
+    if not video_id:
+        raise ValueError(f"Invalid YouTube URL or Video ID: '{url_or_id}'")
+
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    oembed_url = f"https://www.youtube.com/oembed?url={watch_url}&format=json"
+
+    try:
+        resp = requests.get(oembed_url, timeout=8)
+        if resp.status_code == 200:
+            data = resp.json()
+            return {
+                "video_id": video_id,
+                "watch_url": watch_url,
+                "title": data.get("title", f"YouTube Video ({video_id})"),
+                "uploader": data.get("author_name", "Unknown Channel"),
+                "uploader_url": data.get("author_url", ""),
+                "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+            }
+    except Exception:
+        pass
+
+    return {
+        "video_id": video_id,
+        "watch_url": watch_url,
+        "title": f"YouTube Video ({video_id})",
+        "uploader": "YouTube Creator",
+        "uploader_url": "",
+        "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+    }
+
+
+def stream_comments(
+    url_or_id: str,
+    limit: Optional[int] = None,
+    sort_by: int = 0,  # 0: Top comments (popular), 1: Newest first
+    include_replies: bool = True,
+    unique_users: bool = True,
+    api_key: Optional[str] = None,
+    stop_check: Optional[callable] = None,
+) -> Generator[Dict[str, Any], None, None]:
+    """
+    Streams comments and extracted usernames from a YouTube video link.
+    Yields parsed comment/user dictionary objects.
+    """
+    video_id = extract_video_id(url_or_id)
+    if not video_id:
+        raise ValueError(f"Could not parse valid YouTube Video ID from '{url_or_id}'")
+
+    if api_key and api_key.strip():
+        # Use official YouTube Data API v3
+        yield from _stream_comments_api(
+            video_id=video_id,
+            api_key=api_key.strip(),
+            limit=limit,
+            sort_by=sort_by,
+            include_replies=include_replies,
+            unique_users=unique_users,
+            stop_check=stop_check,
+        )
+    else:
+        # Use Direct InnerTube scraper engine
+        yield from _stream_comments_innertube(
+            video_id=video_id,
+            limit=limit,
+            sort_by=sort_by,
+            include_replies=include_replies,
+            unique_users=unique_users,
+            stop_check=stop_check,
+        )
+
+
+def _search_dict(partial, key):
+    """Recursively searches for key in nested dicts/lists."""
+    if isinstance(partial, dict):
+        for k, v in partial.items():
+            if k == key:
+                yield v
+            else:
+                yield from _search_dict(v, key)
+    elif isinstance(partial, list):
+        for item in partial:
+            yield from _search_dict(item, key)
+
+
+def _extract_continuation_token(data: Dict[str, Any]) -> Optional[str]:
+    """Extracts the next pagination token from an InnerTube response."""
+    for ep in data.get("onResponseReceivedEndpoints", []):
+        cmd = ep.get("appendContinuationItemsAction") or ep.get("reloadContinuationItemsCommand")
+        if cmd:
+            for item in cmd.get("continuationItems", []):
+                cir = item.get("continuationItemRenderer", {})
+                token = cir.get("continuationEndpoint", {}).get("continuationCommand", {}).get("token")
+                if token:
+                    return token
+    for cir in _search_dict(data, "continuationItemRenderer"):
+        token = cir.get("continuationEndpoint", {}).get("continuationCommand", {}).get("token")
+        if token:
+            return token
+    return None
+
+
+def _format_user_entry(
+    author: str,
+    channel_id: str,
+    text: str,
+    time_str: str,
+    votes: Any,
+    photo: str,
+    is_reply: bool,
+    cid: str,
+) -> Dict[str, Any]:
+    author = (author or "").strip()
+    clean_username = author.lstrip("@").strip()
+    channel_id = (channel_id or "").strip()
+
+    channel_url = f"https://www.youtube.com/channel/{channel_id}" if channel_id else ""
+    if author.startswith("@"):
+        profile_url = f"https://www.youtube.com/{author}"
+    elif clean_username:
+        profile_url = f"https://www.youtube.com/@{clean_username}"
+    else:
+        profile_url = channel_url
+
+    return {
+        "cid": cid,
+        "author": author if author.startswith("@") else f"@{author}" if author else "@unknown",
+        "username": clean_username or "unknown",
+        "channel_id": channel_id,
+        "channel_url": channel_url,
+        "profile_url": profile_url,
+        "photo": photo or "",
+        "text": text or "",
+        "time": time_str or "",
+        "likes": str(votes) if votes is not None else "0",
+        "is_reply": bool(is_reply),
+    }
+
+
+def _stream_comments_innertube(
+    video_id: str,
+    limit: Optional[int],
+    sort_by: int,
+    include_replies: bool,
+    unique_users: bool,
+    stop_check: Optional[callable] = None,
+) -> Generator[Dict[str, Any], None, None]:
+    """
+    Direct InnerTube API extraction engine.
+    Bypasses standard HTML 429 bot checks and supports both modern commentEntityPayload
+    and legacy commentRenderer structures.
+    """
+    session = requests.Session()
+    session.headers.update(HEADERS)
+
+    # 1. Initial request to resolve comments section continuation token
+    init_payload = {
+        "context": INNERTUBE_CONTEXT,
+        "videoId": video_id
+    }
+
+    try:
+        r1 = session.post(INNERTUBE_NEXT_URL, json=init_payload, timeout=12)
+        if r1.status_code != 200:
+            raise RuntimeError(f"YouTube InnerTube request failed (HTTP {r1.status_code})")
+        d1 = r1.json()
+    except Exception as exc:
+        raise RuntimeError(f"Failed to connect to YouTube: {exc}") from exc
+
+    init_token = None
+    for sec in _search_dict(d1, "itemSectionRenderer"):
+        if sec.get("sectionIdentifier") == "comment-item-section":
+            for c in _search_dict(sec, "continuationCommand"):
+                if "token" in c:
+                    init_token = c["token"]
+                    break
+        if init_token:
+            break
+
+    if not init_token:
+        # Check if comments are turned off
+        return
+
+    # 2. Fetch the comments payload
+    try:
+        r2 = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": init_token}, timeout=12)
+        if r2.status_code != 200:
+            return
+        current_data = r2.json()
+    except Exception:
+        return
+
+    # Check for sort options (0: Top, 1: Newest)
+    sub_menus = list(_search_dict(current_data, "sortFilterSubMenuRenderer"))
+    if sub_menus:
+        menu_items = sub_menus[0].get("subMenuItems", [])
+        if sort_by < len(menu_items):
+            target = menu_items[sort_by]
+            if not target.get("selected", False):
+                stok = target.get("serviceEndpoint", {}).get("continuationCommand", {}).get("token")
+                if stok:
+                    try:
+                        r_sort = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": stok}, timeout=12)
+                        if r_sort.status_code == 200:
+                            current_data = r_sort.json()
+                    except Exception:
+                        pass
+
+    seen_identifiers: Set[str] = set()
+    yielded_count = 0
+
+    while current_data:
+        if stop_check and stop_check():
+            break
+
+        # A. Modern YouTube Format (mutations -> commentEntityPayload)
+        mutations = current_data.get("frameworkUpdates", {}).get("entityBatchUpdate", {}).get("mutations", [])
+        for m in mutations:
+            if stop_check and stop_check():
+                break
+
+            cep = m.get("payload", {}).get("commentEntityPayload")
+            if not cep:
+                continue
+
+            props = cep.get("properties", {})
+            reply_level = props.get("replyLevel", 0)
+            is_reply = reply_level > 0
+            if not include_replies and is_reply:
+                continue
+
+            author_info = cep.get("author", {})
+            display_name = author_info.get("displayName", "")
+            channel_id = author_info.get("channelId", "")
+            avatar = author_info.get("avatarThumbnailUrl", "")
+
+            user_key = channel_id or display_name.lower()
+            if unique_users and user_key:
+                if user_key in seen_identifiers:
+                    continue
+                seen_identifiers.add(user_key)
+
+            toolbar = cep.get("toolbar", {})
+            likes = toolbar.get("likeCountNotliked") or toolbar.get("likeCountLiked") or "0"
+
+            entry = _format_user_entry(
+                author=display_name,
+                channel_id=channel_id,
+                text=props.get("content", {}).get("content", ""),
+                time_str=props.get("publishedTime", ""),
+                votes=likes,
+                photo=avatar,
+                is_reply=is_reply,
+                cid=props.get("commentId", ""),
+            )
+
+            yield entry
+            yielded_count += 1
+            if limit and yielded_count >= limit:
+                return
+
+        # B. Legacy Format Fallback (commentRenderer / commentThreadRenderer)
+        for cr in _search_dict(current_data, "commentRenderer"):
+            if stop_check and stop_check():
+                break
+
+            author = cr.get("authorText", {}).get("simpleText", "")
+            author_endpoint = cr.get("authorEndpoint", {}).get("browseEndpoint", {})
+            channel_id = author_endpoint.get("browseId", "")
+
+            user_key = channel_id or author.lower()
+            if unique_users and user_key:
+                if user_key in seen_identifiers:
+                    continue
+                seen_identifiers.add(user_key)
+
+            text_runs = cr.get("contentText", {}).get("runs", [])
+            text = "".join([r.get("text", "") for r in text_runs])
+            votes = cr.get("voteCount", {}).get("simpleText", "0")
+            published = cr.get("publishedTimeText", {}).get("runs", [{}])[0].get("text", "")
+
+            thumbs = cr.get("authorThumbnail", {}).get("thumbnails", [])
+            photo = thumbs[-1]["url"] if thumbs else ""
+
+            entry = _format_user_entry(
+                author=author,
+                channel_id=channel_id,
+                text=text,
+                time_str=published,
+                votes=votes,
+                photo=photo,
+                is_reply=False,
+                cid=cr.get("commentId", ""),
+            )
+
+            yield entry
+            yielded_count += 1
+            if limit and yielded_count >= limit:
+                return
+
+        # 3. Next page continuation token
+        next_tok = _extract_continuation_token(current_data)
+        if not next_tok:
+            break
+
+        try:
+            r_next = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": next_tok}, timeout=12)
+            if r_next.status_code != 200:
+                break
+            current_data = r_next.json()
+        except Exception:
+            break
+
+        time.sleep(0.04)
+
+
+def _stream_comments_api(
+    video_id: str,
+    api_key: str,
+    limit: Optional[int],
+    sort_by: int,
+    include_replies: bool,
+    unique_users: bool,
+    stop_check: Optional[callable] = None,
+) -> Generator[Dict[str, Any], None, None]:
+    """Extracts comments using the official YouTube Data API v3 commentThreads endpoint."""
+    seen_identifiers: Set[str] = set()
+    yielded_count = 0
+    next_page_token = None
+
+    order_param = "relevance" if sort_by == 0 else "time"
+    base_url = "https://www.googleapis.com/youtube/v3/commentThreads"
+
+    while True:
+        if stop_check and stop_check():
+            break
+
+        params = {
+            "part": "snippet,replies" if include_replies else "snippet",
+            "videoId": video_id,
+            "maxResults": 100,
+            "order": order_param,
+            "key": api_key,
+            "textFormat": "plainText",
+        }
+        if next_page_token:
+            params["pageToken"] = next_page_token
+
+        resp = requests.get(base_url, params=params, timeout=12)
+        if resp.status_code != 200:
+            error_msg = resp.text
+            try:
+                err_json = resp.json()
+                error_msg = err_json.get("error", {}).get("message", error_msg)
+            except Exception:
+                pass
+            raise RuntimeError(f"YouTube Data API error ({resp.status_code}): {error_msg}")
+
+        data = resp.json()
+        items = data.get("items", [])
+        if not items:
+            break
+
+        for item in items:
+            if stop_check and stop_check():
+                break
+
+            snippet = item.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
+            author = snippet.get("authorDisplayName", "")
+            channel_id = snippet.get("authorChannelId", {}).get("value", "")
+
+            user_key = channel_id or author.lower()
+            if not unique_users or user_key not in seen_identifiers:
+                if unique_users and user_key:
+                    seen_identifiers.add(user_key)
+
+                entry = _format_user_entry(
+                    author=author,
+                    channel_id=channel_id,
+                    text=snippet.get("textDisplay", ""),
+                    time_str=snippet.get("publishedAt", ""),
+                    votes=snippet.get("likeCount", 0),
+                    photo=snippet.get("authorProfileImageUrl", ""),
+                    is_reply=False,
+                    cid=item.get("id", ""),
+                )
+                yield entry
+                yielded_count += 1
+                if limit and yielded_count >= limit:
+                    return
+
+            if include_replies and "replies" in item:
+                reply_comments = item.get("replies", {}).get("comments", [])
+                for reply in reply_comments:
+                    if stop_check and stop_check():
+                        break
+                    r_snip = reply.get("snippet", {})
+                    r_author = r_snip.get("authorDisplayName", "")
+                    r_channel_id = r_snip.get("authorChannelId", {}).get("value", "")
+                    r_user_key = r_channel_id or r_author.lower()
+
+                    if not unique_users or r_user_key not in seen_identifiers:
+                        if unique_users and r_user_key:
+                            seen_identifiers.add(r_user_key)
+
+                        r_entry = _format_user_entry(
+                            author=r_author,
+                            channel_id=r_channel_id,
+                            text=r_snip.get("textDisplay", ""),
+                            time_str=r_snip.get("publishedAt", ""),
+                            votes=r_snip.get("likeCount", 0),
+                            photo=r_snip.get("authorProfileImageUrl", ""),
+                            is_reply=True,
+                            cid=reply.get("id", ""),
+                        )
+                        yield r_entry
+                        yielded_count += 1
+                        if limit and yielded_count >= limit:
+                            return
+
+        next_page_token = data.get("nextPageToken")
+        if not next_page_token:
+            break
