@@ -13,11 +13,10 @@ __pycache__/
 .env
 .env.*
 
-# Extracted output & logs
-*.csv
-*.json
-*.txt
-!requirements.txt
+# Extracted output & logs (keep config files like requirements.json/txt tracked)
+youtube_usernames_*.csv
+youtube_usernames_*.json
+youtube_usernames_*.txt
 *.log
 
 # OS / Editor files

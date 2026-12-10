@@ -9,6 +9,8 @@ let videoMetadata = null;
 let startTime = null;
 let timerInterval = null;
 let currentLimit = 100;
+let isExtracting = false;
+let streamToken = 0;
 
 // DOM Elements
 const urlInput = document.getElementById("video-url");
@@ -146,12 +148,18 @@ async function fetchVideoPreview(url) {
 
 // Extraction logic
 function startExtraction() {
+  if (isExtracting) {
+    showToast("An extraction is already running. Stop it before starting a new one.");
+    return;
+  }
+
   const url = urlInput.value.trim();
   if (!url) {
     showToast("Please enter a YouTube video URL first.");
     urlInput.focus();
     return;
   }
+  isExtracting = true;
 
   // Clear previous results
   extractedUsers = [];
@@ -201,9 +209,11 @@ function startExtraction() {
     eventSource.close();
   }
 
+  const token = ++streamToken;
   eventSource = new EventSource(sseUrl);
 
   eventSource.addEventListener("metadata", (e) => {
+    if (token !== streamToken) return;
     try {
       const meta = JSON.parse(e.data);
       videoMetadata = meta;
@@ -216,6 +226,7 @@ function startExtraction() {
   });
 
   eventSource.addEventListener("user", (e) => {
+    if (token !== streamToken) return;
     try {
       const user = JSON.parse(e.data);
       extractedUsers.push(user);
@@ -233,6 +244,7 @@ function startExtraction() {
   });
 
   eventSource.addEventListener("progress", (e) => {
+    if (token !== streamToken) return;
     try {
       const prog = JSON.parse(e.data);
       statSpeed.textContent = `${prog.speed} users/s`;
@@ -240,6 +252,7 @@ function startExtraction() {
   });
 
   eventSource.addEventListener("done", (e) => {
+    if (token !== streamToken) return;
     try {
       const doneInfo = JSON.parse(e.data);
       statStatus.textContent = "Completed";
@@ -247,19 +260,32 @@ function startExtraction() {
       progressBar.style.width = "100%";
       showToast(`Extraction complete! Found ${extractedUsers.length} usernames.`);
     } catch (err) {}
+    // Close explicitly so EventSource cannot auto-reconnect and re-run the
+    // extraction (which would append duplicate users).
     finishExtraction();
   });
 
   eventSource.addEventListener("error", (e) => {
+    if (token !== streamToken) return;
     if (e.data) {
       try {
         const err = JSON.parse(e.data);
         showToast(`Extraction note: ${err.error}`);
       } catch (ex) {}
+    } else {
+      showToast("Connection to the extraction stream was lost.");
     }
     finishExtraction();
   });
 }
+
+// Never leave a stream open when the page is being unloaded.
+window.addEventListener("beforeunload", () => {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+});
 
 function stopExtraction() {
   if (eventSource) {
@@ -277,6 +303,9 @@ function finishExtraction() {
     eventSource.close();
     eventSource = null;
   }
+  // Invalidate any in-flight handlers from the finished stream.
+  streamToken++;
+  isExtracting = false;
   clearInterval(timerInterval);
   extractBtn.disabled = false;
   extractBtn.style.display = "inline-flex";
@@ -295,7 +324,15 @@ function appendTableRow(user, index) {
   const tr = document.createElement("tr");
 
   // Fallback avatar generator
-  const avatarSrc = user.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg";
+  const avatarSrc = escapeHtml(
+    user.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg"
+  );
+  const profileUrl = user.profile_url ? escapeHtml(user.profile_url) : "#";
+  const channelUrl = user.channel_url ? escapeHtml(user.channel_url) : "#";
+  const author = escapeHtml(user.author);
+  const channelId = escapeHtml(user.channel_id || "");
+  const text = escapeHtml(user.text);
+  const likes = escapeHtml(user.likes || "0");
 
   tr.innerHTML = `
     <td>${index}</td>
@@ -303,26 +340,26 @@ function appendTableRow(user, index) {
       <img src="${avatarSrc}" alt="" class="user-avatar" loading="lazy" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'32\\' height=\\'32\\' fill=\\'%23555\\'><circle cx=\\'16\\' cy=\\'16\\' r=\\'16\\'/></svg>'" />
     </td>
     <td>
-      <a href="${user.profile_url}" target="_blank" rel="noopener" class="user-link">
-        ${user.author}
+      <a href="${profileUrl}" target="_blank" rel="noopener noreferrer" class="user-link">
+        ${author}
       </a>
     </td>
     <td class="channel-id-cell">
-      ${user.channel_id ? `<a href="${user.channel_url}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">${user.channel_id}</a>` : '—'}
+      ${channelId ? `<a href="${channelUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none;">${channelId}</a>` : '—'}
     </td>
     <td>
-      <div class="comment-preview" title="${escapeHtml(user.text)}">
-        ${escapeHtml(user.text)}
+      <div class="comment-preview" title="${text}">
+        ${text}
       </div>
     </td>
-    <td>👍 ${user.likes || '0'}</td>
+    <td>👍 ${likes}</td>
     <td>
       <span class="${user.is_reply ? 'reply-badge' : 'top-badge'}">
         ${user.is_reply ? 'Reply' : 'Top'}
       </span>
     </td>
     <td>
-      <button class="btn btn-ghost btn-xs copy-row-btn" data-author="${escapeHtml(user.author)}" title="Copy Handle">
+      <button class="btn btn-ghost btn-xs copy-row-btn" data-author="${author}" title="Copy Handle">
         Copy
       </button>
     </td>
@@ -346,6 +383,15 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+// Neutralize spreadsheet formula injection while keeping normal @handles intact.
+function csvSafeValue(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  if (!text) return text;
+  if (/^[=+\-\t\r]/.test(text)) return "'" + text;
+  if (text[0] === "@" && /[()|!"']/.test(text)) return "'" + text;
+  return text;
 }
 
 // Table Search / Filter
@@ -440,16 +486,17 @@ function setupActionListeners() {
 function exportCSV() {
   if (extractedUsers.length > 0) {
     const headers = ["Index", "Author", "Clean Username", "Channel ID", "Profile URL", "Likes", "Type", "Date", "Comment"];
+    const cell = (value) => `"${csvSafeValue(value).replace(/"/g, '""')}"`;
     const rows = extractedUsers.map((u, i) => [
       i + 1,
-      `"${(u.author || '').replace(/"/g, '""')}"`,
-      `"${(u.username || '').replace(/"/g, '""')}"`,
-      `"${(u.channel_id || '').replace(/"/g, '""')}"`,
-      `"${(u.profile_url || '').replace(/"/g, '""')}"`,
-      `"${u.likes || '0'}"`,
+      cell(u.author),
+      cell(u.username),
+      cell(u.channel_id),
+      cell(u.profile_url),
+      cell(u.likes || '0'),
       u.is_reply ? "Reply" : "Top Comment",
-      `"${(u.time || '').replace(/"/g, '""')}"`,
-      `"${(u.text || '').replace(/"/g, '""')}"`,
+      cell(u.time),
+      cell(u.text),
     ]);
 
     const csvContent = "\uFEFF" + [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n");
@@ -614,13 +661,17 @@ function setupRaffleListeners() {
     selected.forEach((winner, idx) => {
       const card = document.createElement("div");
       card.className = "winner-card";
-      const avatarSrc = winner.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg";
+      const avatarSrc = escapeHtml(
+        winner.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg"
+      );
+      const winnerText = escapeHtml((winner.text || "").slice(0, 50));
+      const winnerChannel = escapeHtml(winner.channel_id || "");
       card.innerHTML = `
         <span style="font-weight:700;color:#c4b5fd;">#${idx + 1}</span>
         <img src="${avatarSrc}" alt="" />
         <div class="winner-info">
           <span class="winner-name">${escapeHtml(winner.author)}</span>
-          <span class="winner-channel">${winner.channel_id || ''} • "${escapeHtml(winner.text.slice(0, 50))}"</span>
+          <span class="winner-channel">${winnerChannel} • "${winnerText}"</span>
         </div>
       `;
       winnersList.appendChild(card);

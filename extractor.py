@@ -6,11 +6,14 @@ with fallback to YouTube Data API v3.
 """
 
 import json
+import logging
 import re
 import time
 import urllib.parse
 from typing import Dict, Any, Generator, Optional, Set
 import requests
+
+logger = logging.getLogger(__name__)
 
 # Public Web InnerTube API Key used by YouTube's frontend client
 INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqAE4AnWMmRI5UZee8t3-w"
@@ -78,6 +81,28 @@ def extract_video_id(url_or_id: str) -> Optional[str]:
     return None
 
 
+def csv_safe(value: Any) -> str:
+    """
+    Neutralizes spreadsheet formula injection (CSV injection) in exported values.
+
+    Cells beginning with ``=``, ``+``, ``-``, a tab or a carriage return can be
+    interpreted as formulas by Excel/Sheets. Those are prefixed with an
+    apostrophe. A leading ``@`` is normally just a YouTube handle and is kept
+    intact unless it also contains formula-like characters.
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return text
+
+    if text[0] in ("=", "+", "-", "\t", "\r"):
+        return "'" + text
+    if text[0] == "@" and any(ch in text for ch in "()|!\"'"):
+        return "'" + text
+    return text
+
+
 def get_video_info(url_or_id: str) -> Dict[str, Any]:
     """
     Fetches public video metadata (title, author, thumbnail) via YouTube oEmbed.
@@ -102,8 +127,8 @@ def get_video_info(url_or_id: str) -> Dict[str, Any]:
                 "uploader_url": data.get("author_url", ""),
                 "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("oEmbed lookup failed for %s: %s", video_id, exc)
 
     return {
         "video_id": video_id,

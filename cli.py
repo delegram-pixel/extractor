@@ -19,7 +19,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from extractor import extract_video_id, get_video_info, stream_comments
+from extractor import csv_safe, extract_video_id, get_video_info, stream_comments
 
 
 def print_banner():
@@ -46,7 +46,7 @@ def save_to_csv(filepath: str, users: List[Dict[str, Any]]):
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for u in users:
-            writer.writerow(u)
+            writer.writerow({key: csv_safe(u.get(key, "")) for key in fieldnames})
 
 
 def save_to_json(filepath: str, users: List[Dict[str, Any]]):

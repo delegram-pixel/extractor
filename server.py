@@ -4,15 +4,18 @@ Provides REST and Server-Sent Events (SSE) streaming APIs along with a web dashb
 """
 
 import asyncio
+import csv
+import io
 import json
 import os
 import sys
+import threading
 import time
 import webbrowser
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, Query, HTTPException, Request
-from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse
+from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -21,14 +24,16 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
-from extractor import extract_video_id, get_video_info, stream_comments
+from extractor import csv_safe, extract_video_id, get_video_info, stream_comments
 
 app = FastAPI(title="YouTube Comment Username Extractor", version="1.0.0")
 
+# The dashboard is same-origin and does not use cookies, so credentials are
+# disabled. (Per the CORS spec, "*" origins cannot be combined with credentials.)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -36,6 +41,38 @@ app.add_middleware(
 static_dir = os.path.join(current_dir, "static")
 os.makedirs(static_dir, exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+CSV_HEADERS = [
+    "Index",
+    "Author",
+    "Clean Username",
+    "Channel ID",
+    "Profile URL",
+    "Likes",
+    "Type",
+    "Date",
+    "Comment",
+]
+
+
+def build_csv(users: List[Dict[str, Any]]) -> bytes:
+    """Builds an Excel-ready (UTF-8 BOM) CSV with formula-injection safe cells."""
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(CSV_HEADERS)
+    for idx, u in enumerate(users, 1):
+        writer.writerow([
+            idx,
+            csv_safe(u.get("author", "")),
+            csv_safe(u.get("username", "")),
+            csv_safe(u.get("channel_id", "")),
+            csv_safe(u.get("profile_url", "")),
+            csv_safe(u.get("likes", "0")),
+            "Reply" if u.get("is_reply") else "Top Comment",
+            csv_safe(u.get("time", "")),
+            csv_safe(u.get("text", "")),
+        ])
+    return output.getvalue().encode("utf-8-sig")
 
 
 @app.get("/")
@@ -61,30 +98,11 @@ def get_info(url: str = Query(..., description="YouTube URL or Video ID")):
 @app.post("/api/download/csv")
 async def download_csv_endpoint(request: Request):
     """Generates a downloadable CSV from posted username records."""
-    import io, csv
-    from fastapi.responses import Response
     data = await request.json()
     users = data.get("users", [])
     video_id = data.get("video_id", "extracted")
 
-    output = io.StringIO()
-    output.write("\ufeff")  # UTF-8 BOM for Excel
-    writer = csv.writer(output)
-    writer.writerow(["Index", "Author", "Clean Username", "Channel ID", "Profile URL", "Likes", "Type", "Date", "Comment"])
-    for idx, u in enumerate(users, 1):
-        writer.writerow([
-            idx,
-            u.get("author", ""),
-            u.get("username", ""),
-            u.get("channel_id", ""),
-            u.get("profile_url", ""),
-            u.get("likes", "0"),
-            "Reply" if u.get("is_reply") else "Top Comment",
-            u.get("time", ""),
-            u.get("text", ""),
-        ])
-
-    csv_bytes = output.getvalue().encode("utf-8-sig")
+    csv_bytes = build_csv(users)
     return Response(
         content=csv_bytes,
         media_type="text/csv; charset=utf-8",
@@ -98,7 +116,6 @@ async def download_csv_endpoint(request: Request):
 @app.post("/api/download/json")
 async def download_json_endpoint(request: Request):
     """Generates a downloadable JSON file from posted username records."""
-    from fastapi.responses import Response
     data = await request.json()
     users = data.get("users", [])
     video_id = data.get("video_id", "extracted")
@@ -116,7 +133,6 @@ async def download_json_endpoint(request: Request):
 @app.post("/api/download/txt")
 async def download_txt_endpoint(request: Request):
     """Generates a downloadable TXT file containing handles/usernames."""
-    from fastapi.responses import Response
     data = await request.json()
     users = data.get("users", [])
     video_id = data.get("video_id", "extracted")
@@ -146,9 +162,6 @@ def download_direct_endpoint(
     replies: bool = Query(True),
 ):
     """Direct one-click download endpoint via URL."""
-    import io, csv
-    from fastapi.responses import Response
-
     video_id = extract_video_id(url)
     if not video_id:
         raise HTTPException(status_code=400, detail="Invalid YouTube URL or Video ID")
@@ -179,23 +192,7 @@ def download_direct_endpoint(
             headers={"Content-Disposition": f'attachment; filename="youtube_usernames_{video_id}.txt"'},
         )
     else:
-        output = io.StringIO()
-        output.write("\ufeff")
-        writer = csv.writer(output)
-        writer.writerow(["Index", "Author", "Clean Username", "Channel ID", "Profile URL", "Likes", "Type", "Date", "Comment"])
-        for idx, u in enumerate(users, 1):
-            writer.writerow([
-                idx,
-                u.get("author", ""),
-                u.get("username", ""),
-                u.get("channel_id", ""),
-                u.get("profile_url", ""),
-                u.get("likes", "0"),
-                "Reply" if u.get("is_reply") else "Top Comment",
-                u.get("time", ""),
-                u.get("text", ""),
-            ])
-        csv_bytes = output.getvalue().encode("utf-8-sig")
+        csv_bytes = build_csv(users)
         return Response(
             content=csv_bytes,
             media_type="text/csv; charset=utf-8",
@@ -230,44 +227,51 @@ async def stream_extracted_users(
             yield f"event: metadata\ndata: {json.dumps({'video_id': video_id, 'title': f'Video {video_id}', 'uploader': 'YouTube'})}\n\n"
 
         # 2. Stream comments
-        scanned_count = 0
         extracted_count = 0
+        is_done = False
+        error_holder: List[str] = []
 
-        # We run the synchronous comment generator in a background thread or iterate with asyncio.sleep(0)
+        # The extractor is synchronous, so run it in a daemon thread and hand
+        # results to the event loop through an unbounded queue. An unbounded
+        # queue is safe here because the producer stops as soon as `is_done`
+        # is set, and it avoids blocking the worker if the client disappears.
+        loop = asyncio.get_running_loop()
+        queue: "asyncio.Queue[Optional[Dict[str, Any]]]" = asyncio.Queue()
+
+        def deliver(item: Optional[Dict[str, Any]]) -> None:
+            """Thread-safe, non-blocking hand-off to the event loop."""
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:
+                # Event loop already closed; nothing left to deliver to.
+                pass
+
+        def worker():
+            try:
+                def stop_check():
+                    return is_done
+
+                for item in stream_comments(
+                    url_or_id=video_id,
+                    limit=max_limit,
+                    sort_by=sort_by,
+                    include_replies=replies,
+                    unique_users=unique,
+                    api_key=api_key,
+                    stop_check=stop_check,
+                ):
+                    if is_done:
+                        break
+                    deliver(item)
+            except Exception as ex:
+                error_holder.append(str(ex))
+            finally:
+                deliver(None)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+
         try:
-            loop = asyncio.get_event_loop()
-            queue = asyncio.Queue(maxsize=100)
-            is_done = False
-            error_holder = []
-
-            def worker():
-                nonlocal is_done
-                try:
-                    def stop_check():
-                        return is_done
-
-                    for item in stream_comments(
-                        url_or_id=video_id,
-                        limit=max_limit,
-                        sort_by=sort_by,
-                        include_replies=replies,
-                        unique_users=unique,
-                        api_key=api_key,
-                        stop_check=stop_check,
-                    ):
-                        if is_done:
-                            break
-                        asyncio.run_coroutine_threadsafe(queue.put(item), loop).result()
-                except Exception as ex:
-                    error_holder.append(str(ex))
-                finally:
-                    asyncio.run_coroutine_threadsafe(queue.put(None), loop).result()
-
-            # Start worker thread
-            import threading
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-
             last_progress_time = time.time()
 
             while True:
@@ -281,7 +285,7 @@ async def stream_extracted_users(
                 except asyncio.TimeoutError:
                     if not thread.is_alive() and queue.empty():
                         break
-                    # Send heartbeat / progress
+                    # Send heartbeat to keep the connection alive
                     yield f": heartbeat\n\n"
                     continue
 
@@ -290,7 +294,6 @@ async def stream_extracted_users(
                     break
 
                 extracted_count += 1
-                scanned_count += 1
                 yield f"event: user\ndata: {json.dumps(item)}\n\n"
 
                 # Send progress update every 0.5s or 10 users
@@ -317,6 +320,11 @@ async def stream_extracted_users(
 
         except Exception as exc:
             yield f"event: error\ndata: {json.dumps({'error': str(exc)})}\n\n"
+        finally:
+            # Ensure the worker thread winds down even if the generator is
+            # closed early (client disconnect / cancellation).
+            is_done = True
+            thread.join(timeout=2.0)
 
     return StreamingResponse(
         event_generator(),
