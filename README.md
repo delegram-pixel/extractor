@@ -65,44 +65,43 @@ The web dashboard is served at **http://127.0.0.1:8000** and opens automatically
 
 ## 🌍 Host It Online (no installs for your users)
 
-> **Primary host: Back4App Containers** (free, no credit card, runs Docker).
-> **Backups:** Render (may require a card) and Hugging Face Spaces (Docker now
-> requires paid PRO). Do not delete `render.yaml`.
+> **Primary host: Render** (free blueprint, `render.yaml`; card verified).
+> **Backups:** Back4App Containers (free, no card, Docker — currently blocked by
+> its security review) and Hugging Face Spaces (Docker now requires paid PRO).
 > The full reasoning, timeline, and comparison live in [`HOSTING.md`](HOSTING.md);
 > read it before changing hosting.
 
-The project ships with a `Dockerfile`, a Render blueprint, a `Procfile`, and a
+The project ships with a Render blueprint, a `Dockerfile`, a `Procfile`, and a
 Hugging Face deploy helper, so you can put it on a public URL once and share
 that link — visitors only need a browser (desktop or phone).
 
-### Back4App Containers (primary — free, no card)
-1. Sign up at [back4app.com](https://www.back4app.com) — the free Containers plan
-   does **not** require a credit card.
-2. In the dashboard: **Containers → New App → Web Deployment → Connect GitHub**,
-   then authorize the `delegram-pixel/extractor` repository.
-3. Configure the app:
-   - **Branch:** `main`
-   - **Root directory:** `/`
-   - **Dockerfile:** `Dockerfile`
-   - **Port:** `8080`
-4. Add environment variables (App → Settings):
-   - `MAX_LIMIT=1000`
-   - `RATE_LIMIT_PER_MIN=60`
-5. Deploy. Back4App builds the `Dockerfile` and gives you a public HTTPS URL to
-   share.
-
-> Free plan: 0.25 CPU / 256 MB RAM / 100 GB transfer, USA region. The app uses
-> ~56 MB, so it fits comfortably. Free containers scale down when idle and take
-> a few seconds to wake on the next visit.
-
-### Render (backup — may require a card)
-1. Push this repository to GitHub.
-2. On [render.com](https://render.com): **New → Blueprint**, pick this repo, and apply. Render reads `render.yaml` automatically.
-3. Share the generated `https://<your-service>.onrender.com` URL.
+### Render (primary — free)
+1. Push this repository to GitHub (branch `main`).
+2. On [render.com](https://render.com): **Blueprints → New Blueprint Instance**
+   (or **New + → Blueprint**), connect GitHub, and select
+   `delegram-pixel/extractor`. Render reads `render.yaml` automatically.
+3. Confirm the instance type is **Free**, then **Apply**.
+4. Share the generated `https://<your-service>.onrender.com` URL.
 
 > Render's free tier sleeps after 15 minutes; the first visit may take ~30–60s
-> to wake up. Render may ask for a card for verification. It remains a valid
-> fallback and supports custom domains.
+> to wake up. Set a **spend limit** in Render → Billing now that a card is on
+> file. Upgrading that one service to Starter ($7/mo) removes the sleep.
+
+### Back4App Containers (backup — free, no card)
+The free plan needs no credit card, but Back4App's automated security review
+currently blocks this repo before building. Once that is resolved (or for a
+fresh account), use:
+
+1. Sign up at [back4app.com](https://www.back4app.com).
+2. **Containers → New App → Web Deployment → Connect GitHub**, then authorize
+   the `delegram-pixel/extractor` repository.
+3. Configure: **Branch** `main`, **Root directory** `/`, **Dockerfile**
+   `Dockerfile`, **Port** `8080`.
+4. Add environment variables: `MAX_LIMIT=1000`, `RATE_LIMIT_PER_MIN=60`.
+5. Deploy and share the public HTTPS URL.
+
+> Free plan: 0.25 CPU / 256 MB RAM / 100 GB transfer, USA region. The app uses
+> ~56 MB, so it fits comfortably.
 
 ### Hugging Face Spaces (optional — Docker now requires PRO)
 The `deploy/huggingface/` helper still works, but Hugging Face now marks
@@ -206,7 +205,7 @@ yt-comment-extractor/
 ├── render.yaml          # Render.com blueprint — kept as backup
 ├── Procfile             # Generic PaaS start command
 ├── requirements.txt     # Python package manifest
-├── HOSTING.md           # Why Back4App is primary; Render + HF kept as backups
+├── HOSTING.md           # Why Render is primary; Back4App + HF kept as backups
 └── README.md            # Documentation
 ```
 

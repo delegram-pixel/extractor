@@ -1,5 +1,6 @@
-# BACKUP ONLY: the primary host is Hugging Face Spaces (free, no card).
-# Keep this file so Render remains a working fallback. See HOSTING.md.
+# PRIMARY HOST: Render reads this blueprint to deploy the app at $0.
+# Backups: Back4App (Docker, blocked by security review) and Hugging Face
+# (Docker now requires PRO). See HOSTING.md before changing anything.
 services:
   - type: web
     name: yt-username-extractor
