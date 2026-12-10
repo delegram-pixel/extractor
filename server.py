@@ -13,7 +13,10 @@ import threading
 import time
 import webbrowser
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Deque, Dict, List, Optional
+
+import requests
 
 from fastapi import FastAPI, Query, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, Response, JSONResponse
@@ -135,6 +138,60 @@ def build_csv(users: List[Dict[str, Any]]) -> bytes:
 def healthz():
     """Lightweight health check used by hosting platforms."""
     return {"status": "ok"}
+
+
+@app.get("/api/diagnose")
+def diagnose(key: str = Query("", description="Optional InnerTube key")):
+    """
+    TEMPORARY: probe which InnerTube variants work from this host's IP.
+    Removed after diagnosing datacenter blocks.
+    """
+    clients = [
+        ("web_keyless", "WEB", "2.20261207.00.00"),
+        ("web_embedded_keyless", "WEB_EMBEDDED_PLAYER", "1.20261207.00.00"),
+        ("android_keyless", "ANDROID", "19.44.38"),
+        ("ios_keyless", "IOS", "19.45.4"),
+        ("tv_embedded_keyless", "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0"),
+        ("mweb_keyless", "MWEB", "2.20261207.00.00"),
+    ]
+
+    def probe(item):
+        name, client_name, version = item
+        host = "https://m.youtube.com" if name == "mweb_keyless" else "https://www.youtube.com"
+        url = f"{host}/youtubei/v1/next"
+        if key:
+            url += f"?key={key}"
+        payload = {
+            "context": {
+                "client": {
+                    "hl": "en",
+                    "gl": "US",
+                    "clientName": client_name,
+                    "clientVersion": version,
+                }
+            },
+            "videoId": "jNQXAC9IVRw",
+        }
+        try:
+            r = requests.post(
+                url,
+                json=payload,
+                headers={"User-Agent": "YTCommentExtractor/1.0", "Content-Type": "application/json"},
+                timeout=8,
+            )
+            text = r.text
+            return {
+                "variant": name,
+                "status": r.status_code,
+                "has_comments": "comment-item-section" in text,
+                "body_start": text[:160],
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"variant": name, "error": f"{type(exc).__name__}: {exc}"}
+
+    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+        results = list(pool.map(probe, clients))
+    return {"key_supplied": bool(key), "results": results}
 
 
 @app.get("/")
