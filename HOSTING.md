@@ -123,6 +123,10 @@ Keep all of them working — switching hosts should never require code changes.
 - **Never re-add** the hardcoded InnerTube key or spoofed `Origin`/`Referer`
   headers. They are not needed and they are what triggered Back4App's security
   scan. See below.
+- **Do not fetch YouTube watch pages from Render.** Datacenter IPs get Google's
+  429/CAPTCHA page for HTML. The comment API (`youtubei/v1/next`) is a POST and
+  works without an API key; the app calls it directly. If extraction ever
+  starts failing with a `google.com/sorry` URL, the code is fetching HTML again.
 
 ---
 
@@ -139,8 +143,10 @@ triggers, all removed in commit `47c85f5`:
 
 What changed:
 
-- The app reads YouTube's current public InnerTube client settings from a
-  normal watch page at runtime and caches them. **No key is stored in the repo.**
+- The app now calls YouTube's public InnerTube endpoint with **no API key at
+  all**; only a non-secret web client version is sent. **No key or secret is
+  stored in the repo**, and no watch page is fetched (that HTML fetch is what
+  got 429'd on Render).
 - Requests use an honest client `User-Agent`; no Origin/Referer spoofing is
   needed for the endpoint to work.
 - Docs/UI say "public InnerTube endpoint" instead of "scraper".

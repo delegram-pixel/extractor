@@ -10,7 +10,6 @@ Data API v3.
 import json
 import logging
 import re
-import threading
 import time
 import urllib.parse
 from typing import Dict, Any, Generator, Optional, Set
@@ -27,65 +26,20 @@ HEADERS = {
     "Content-Type": "application/json",
 }
 
-INNERTUBE_BASE_URL = "https://www.youtube.com/youtubei/v1/next"
-INNERTUBE_CONFIG_TTL = 6 * 60 * 60  # seconds
+# YouTube's public InnerTube web endpoint accepts requests without an API key.
+# Only the (non-secret) web client version is sent. A dated version keeps
+# working for a long time; update it only if YouTube starts rejecting it.
+INNERTUBE_NEXT_URL = "https://www.youtube.com/youtubei/v1/next"
+INNERTUBE_CLIENT_VERSION = "2.20261207.00.00"
 
-_config_lock = threading.Lock()
-_config_cache: Dict[str, Any] = {
-    "key": None,
-    "client_version": None,
-    "fetched_at": 0.0,
+INNERTUBE_CONTEXT = {
+    "client": {
+        "hl": "en",
+        "gl": "US",
+        "clientName": "WEB",
+        "clientVersion": INNERTUBE_CLIENT_VERSION,
+    }
 }
-
-
-def _discover_innertube_config(video_id: str) -> Dict[str, str]:
-    """
-    Reads YouTube's current public InnerTube client settings from a normal
-    watch page. YouTube embeds these values in every page, so no API key or
-    secret is stored in this repository, and the values stay current when
-    YouTube rotates them.
-    """
-    now = time.time()
-    with _config_lock:
-        cached_key = _config_cache.get("key")
-        cached_version = _config_cache.get("client_version")
-        fetched_at = _config_cache.get("fetched_at") or 0.0
-        if cached_key and cached_version and now - fetched_at < INNERTUBE_CONFIG_TTL:
-            return {"key": cached_key, "client_version": cached_version}
-
-    watch_url = f"https://www.youtube.com/watch?v={video_id}&hl=en&gl=US"
-    resp = requests.get(
-        watch_url,
-        headers={"User-Agent": APP_USER_AGENT},
-        timeout=12,
-    )
-    resp.raise_for_status()
-    html = resp.text
-
-    key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
-    version_match = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', html)
-    if not key_match or not version_match:
-        raise RuntimeError("Could not read YouTube's public InnerTube client settings")
-
-    config = {
-        "key": key_match.group(1),
-        "client_version": version_match.group(1),
-    }
-    with _config_lock:
-        _config_cache.update(config)
-        _config_cache["fetched_at"] = now
-    return config
-
-
-def _innertube_context(client_version: str) -> Dict[str, Any]:
-    return {
-        "client": {
-            "hl": "en",
-            "gl": "US",
-            "clientName": "WEB",
-            "clientVersion": client_version,
-        }
-    }
 
 
 def extract_video_id(url_or_id: str) -> Optional[str]:
@@ -315,18 +269,14 @@ def _stream_comments_innertube(
     session = requests.Session()
     session.headers.update(HEADERS)
 
-    config = _discover_innertube_config(video_id)
-    next_url = f"{INNERTUBE_BASE_URL}?key={config['key']}"
-    context = _innertube_context(config["client_version"])
-
     # 1. Initial request to resolve comments section continuation token
     init_payload = {
-        "context": context,
+        "context": INNERTUBE_CONTEXT,
         "videoId": video_id
     }
 
     try:
-        r1 = session.post(next_url, json=init_payload, timeout=12)
+        r1 = session.post(INNERTUBE_NEXT_URL, json=init_payload, timeout=12)
         if r1.status_code != 200:
             raise RuntimeError(f"YouTube InnerTube request failed (HTTP {r1.status_code})")
         d1 = r1.json()
@@ -349,7 +299,7 @@ def _stream_comments_innertube(
 
     # 2. Fetch the comments payload
     try:
-        r2 = session.post(next_url, json={"context": context, "continuation": init_token}, timeout=12)
+        r2 = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": init_token}, timeout=12)
         if r2.status_code != 200:
             return
         current_data = r2.json()
@@ -366,7 +316,7 @@ def _stream_comments_innertube(
                 stok = target.get("serviceEndpoint", {}).get("continuationCommand", {}).get("token")
                 if stok:
                     try:
-                        r_sort = session.post(next_url, json={"context": context, "continuation": stok}, timeout=12)
+                        r_sort = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": stok}, timeout=12)
                         if r_sort.status_code == 200:
                             current_data = r_sort.json()
                     except Exception:
@@ -470,7 +420,7 @@ def _stream_comments_innertube(
             break
 
         try:
-            r_next = session.post(next_url, json={"context": context, "continuation": next_tok}, timeout=12)
+            r_next = session.post(INNERTUBE_NEXT_URL, json={"context": INNERTUBE_CONTEXT, "continuation": next_tok}, timeout=12)
             if r_next.status_code != 200:
                 break
             current_data = r_next.json()

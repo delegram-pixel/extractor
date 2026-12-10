@@ -140,9 +140,11 @@ horizontally scrollable results table) and includes a web app manifest, so
 visitors can use **“Add to Home Screen”** on iOS/Android for an app-like
 fullscreen experience. No app store or install required.
 
-> **Note:** YouTube may rate-limit requests coming from cloud/datacenter IPs. If
-> a hosted instance starts returning empty results, try another region/host or
-> run it locally.
+> **Note:** YouTube may rate-limit requests coming from cloud/datacenter IPs.
+> Render is known to get Google's 429/CAPTCHA page for YouTube **HTML** pages,
+> which is why the app calls the comment endpoint directly (no key, no page
+> fetch). If hosted extraction returns empty results while local runs work,
+> check the runtime logs for a `google.com/sorry` URL.
 
 ---
 
