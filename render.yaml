@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: yt-username-extractor
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Public cap: 5,000 usernames per request, 60 requests/minute/IP.
+      - key: MAX_LIMIT
+        value: "5000"
+      - key: RATE_LIMIT_PER_MIN
+        value: "60"

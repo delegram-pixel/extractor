@@ -12,10 +12,11 @@ import sys
 import threading
 import time
 import webbrowser
-from typing import Any, Dict, List, Optional
+from collections import defaultdict, deque
+from typing import Any, Deque, Dict, List, Optional
 
 from fastapi import FastAPI, Query, HTTPException, Request
-from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, Response
+from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -37,6 +38,61 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Public deployments can cap the largest extraction and throttle per-IP usage.
+# Both are opt-in via environment variables; local usage keeps the defaults.
+SERVER_MAX_LIMIT = int(os.environ.get("MAX_LIMIT", "0") or 0)
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "60") or 0)
+RATE_LIMIT_WINDOW = 60.0
+
+_rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+_rate_lock = threading.Lock()
+
+
+def client_ip(request: Request) -> str:
+    """Best-effort client IP, honoring the first X-Forwarded-For hop."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    """Simple in-memory sliding-window limiter for the expensive endpoints."""
+    path = request.url.path
+    if RATE_LIMIT_PER_MIN > 0 and path.startswith(("/api/stream", "/api/download")):
+        now = time.monotonic()
+        ip = client_ip(request)
+        with _rate_lock:
+            bucket = _rate_buckets[ip]
+            while bucket and now - bucket[0] > RATE_LIMIT_WINDOW:
+                bucket.popleft()
+            if len(bucket) >= RATE_LIMIT_PER_MIN:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many requests. Please wait a minute and try again."},
+                )
+            bucket.append(now)
+            # Occasionally drop stale per-IP buckets so memory stays bounded.
+            if len(_rate_buckets) > 5000:
+                stale = [
+                    key
+                    for key, hits in _rate_buckets.items()
+                    if not hits or now - hits[-1] > RATE_LIMIT_WINDOW
+                ]
+                for key in stale:
+                    _rate_buckets.pop(key, None)
+    return await call_next(request)
+
+
+def resolve_limit(limit: Optional[int]) -> Optional[int]:
+    """Treats <= 0 as unlimited, then applies the optional public cap."""
+    if limit is not None and limit <= 0:
+        limit = None
+    if SERVER_MAX_LIMIT > 0 and (limit is None or limit > SERVER_MAX_LIMIT):
+        limit = SERVER_MAX_LIMIT
+    return limit
 
 static_dir = os.path.join(current_dir, "static")
 os.makedirs(static_dir, exist_ok=True)
@@ -73,6 +129,12 @@ def build_csv(users: List[Dict[str, Any]]) -> bytes:
             csv_safe(u.get("text", "")),
         ])
     return output.getvalue().encode("utf-8-sig")
+
+
+@app.get("/healthz")
+def healthz():
+    """Lightweight health check used by hosting platforms."""
+    return {"status": "ok"}
 
 
 @app.get("/")
@@ -167,7 +229,7 @@ def download_direct_endpoint(
         raise HTTPException(status_code=400, detail="Invalid YouTube URL or Video ID")
 
     sort_by = 0 if sort == "top" else 1
-    max_limit = None if (limit is None or limit <= 0) else limit
+    max_limit = resolve_limit(limit)
 
     users = list(stream_comments(
         url_or_id=video_id,
@@ -215,7 +277,7 @@ async def stream_extracted_users(
         raise HTTPException(status_code=400, detail="Invalid YouTube URL or Video ID")
 
     sort_by = 0 if sort == "top" else 1
-    max_limit = None if (limit is None or limit <= 0) else limit
+    max_limit = resolve_limit(limit)
 
     async def event_generator():
         start_time = time.time()
@@ -337,9 +399,25 @@ async def stream_extracted_users(
     )
 
 
-def start_server(host: str = "127.0.0.1", port: int = 8000, open_browser: bool = True):
+def start_server(
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    open_browser: Optional[bool] = None,
+):
     import uvicorn
-    url = f"http://{host}:{port}"
+
+    # Hosting platforms such as Render/Railway/Fly inject PORT and expect the
+    # app to bind 0.0.0.0 without trying to open a local browser.
+    is_deployed = bool(os.environ.get("PORT"))
+    host = host or os.environ.get("HOST", "0.0.0.0" if is_deployed else "127.0.0.1")
+    port = port or int(os.environ.get("PORT", "8000"))
+    if open_browser is None:
+        open_browser = os.environ.get(
+            "OPEN_BROWSER", "0" if is_deployed else "1"
+        ) == "1"
+
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{display_host}:{port}"
     print(f"===========================================================")
     print(f"  YouTube Comment Extractor Web App")
     print(f"  Running at: {url}")

@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+*.log
+youtube_usernames_*.csv
+youtube_usernames_*.json
+youtube_usernames_*.txt
+.env
+.env.*
+README.md

@@ -124,6 +124,14 @@ function setupInputListeners() {
     fetchVideoPreview(urlInput.value);
   });
 
+  // Mobile keyboards show a "Go" key; treat Enter as "start extraction".
+  urlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      startExtraction();
+    }
+  });
+
   extractBtn.addEventListener("click", startExtraction);
   stopBtn.addEventListener("click", stopExtraction);
 }

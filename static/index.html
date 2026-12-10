@@ -2,8 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f0f13">
+  <meta name="description" content="Extract usernames, handles, channel IDs and comments from any YouTube video. Free, no API key, mobile-friendly.">
   <title>YouTube Comment Username Extractor</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="YT Extractor">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,8 +53,13 @@
             <input 
               type="text" 
               id="video-url" 
-              placeholder="e.g. https://www.youtube.com/watch?v=... or https://youtu.be/... or shorts link" 
+              placeholder="Paste a YouTube link or video ID" 
               autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              inputmode="url"
+              enterkeyhint="go"
             />
             <button type="button" id="paste-btn" class="btn btn-secondary btn-xs" title="Paste from clipboard">Paste</button>
             <button type="button" id="clear-btn" class="btn btn-ghost btn-xs" title="Clear input">✕</button>
