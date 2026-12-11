@@ -20,7 +20,6 @@ A fast, modern application to extract usernames, handles (`@author`), channel ID
 - **🎲 Built-in Raffle & Contest Winner Picker**:
   - Pick 1 or multiple random winners from the extracted user pool
   - Option to exclude the video creator / channel owner
-  - Celebration animations and confetti
 - **Dual Engine Architecture**:
   - **YouTube Public Web Endpoint** (default, zero setup, no key required)
   - **YouTube Data API v3** (optional, if you have your own API key)

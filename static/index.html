@@ -3,311 +3,294 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0f0f13">
-  <meta name="description" content="Extract usernames, handles, channel IDs and comments from any YouTube video. Free, no API key, mobile-friendly.">
-  <title>YouTube Comment Username Extractor</title>
+  <meta name="theme-color" content="#eef0f2">
+  <meta name="description" content="Collect the public usernames behind any YouTube video's comments. Filter, copy, or export to CSV, JSON, and text.">
+  <title>YouTube Username Extractor</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="YT Extractor">
-  <link rel="stylesheet" href="/static/style.css">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Username Extractor">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <!-- Canvas Confetti for Raffle Picker -->
-  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div class="app-container">
-    <!-- Header -->
-    <header class="header">
-      <div class="logo-group">
-        <div class="yt-badge-icon">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
-            <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+  <div class="page">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+            <path d="M8 5.5v13l11-6.5-11-6.5z"/>
           </svg>
-        </div>
-        <div>
+        </span>
+        <div class="brand-copy">
           <h1>YouTube Username Extractor</h1>
-          <p class="subtitle">Extract usernames, handles, and channel IDs directly from any YouTube video link</p>
+          <p>Collect commenter handles from a public video and export the list.</p>
         </div>
-      </div>
-      <div class="header-actions">
-        <span class="badge live-badge">● No API Key Needed</span>
       </div>
     </header>
 
-    <!-- Main Input Section -->
-    <section class="card input-card">
-      <div class="input-form">
-        <label for="video-url" class="field-label">YouTube Video Link or ID</label>
-        <div class="input-row">
-          <div class="input-wrapper">
-            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+    <main class="workspace">
+      <section class="panel input-panel" aria-labelledby="input-heading">
+        <h2 id="input-heading" class="visually-hidden">Start an extraction</h2>
+
+        <div class="field">
+          <label for="video-url" class="field-label">Video link or ID</label>
+          <div class="url-row">
+            <div class="url-field">
+              <svg class="field-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M10.6 13.4a4 4 0 0 0 5.66 0l2.83-2.83a4 4 0 0 0-5.66-5.66l-1.3 1.3"/>
+                <path d="M13.4 10.6a4 4 0 0 0-5.66 0l-2.83 2.83a4 4 0 0 0 5.66 5.66l1.3-1.3"/>
+              </svg>
+              <input
+                type="text"
+                id="video-url"
+                placeholder="Paste a YouTube link"
+                autocomplete="off"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                inputmode="url"
+                enterkeyhint="go"
+              />
+              <div class="url-tools">
+                <button type="button" id="paste-btn" class="text-btn">Paste</button>
+                <button type="button" id="clear-btn" class="icon-btn" title="Clear" aria-label="Clear input">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <button id="extract-btn" class="btn btn-primary">
+              Extract usernames
+            </button>
+            <button id="stop-btn" class="btn btn-danger" style="display:none;">Stop</button>
+          </div>
+
+          <div class="samples">
+            <span>Try a video</span>
+            <button type="button" class="link-btn" id="sample-zoo-btn">Me at the zoo</button>
+            <button type="button" class="link-btn" id="sample-music-btn">Despacito</button>
+          </div>
+        </div>
+
+        <div id="video-preview" class="video-preview" style="display:none;">
+          <img id="prev-thumb" alt="" class="prev-thumb" />
+          <div class="prev-details">
+            <h3 id="prev-title">Video title</h3>
+            <p id="prev-channel">Channel</p>
+            <a id="prev-link" href="#" target="_blank" rel="noopener" class="external-link">
+              Open on YouTube
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M7 17L17 7M9 7h8v8"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <div class="options-container">
+          <div class="options-grid">
+            <div class="option-field">
+              <label for="opt-limit" class="option-label">Row limit</label>
+              <select id="opt-limit" class="select-control">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="250">250</option>
+                <option value="500">500</option>
+                <option value="1000">1,000</option>
+                <option value="5000">5,000</option>
+                <option value="0">Unlimited</option>
+              </select>
+            </div>
+
+            <div class="option-field">
+              <label for="opt-unique" class="option-label">Collect</label>
+              <select id="opt-unique" class="select-control">
+                <option value="true" selected>Unique users</option>
+                <option value="false">All comments</option>
+              </select>
+            </div>
+
+            <div class="option-field">
+              <label for="opt-sort" class="option-label">Order by</label>
+              <select id="opt-sort" class="select-control">
+                <option value="top" selected>Top comments</option>
+                <option value="newest">Newest first</option>
+              </select>
+            </div>
+
+            <div class="option-field">
+              <label for="opt-replies" class="option-label">Replies</label>
+              <select id="opt-replies" class="select-control">
+                <option value="true" selected>Include</option>
+                <option value="false">Exclude</option>
+              </select>
+            </div>
+          </div>
+
+          <details class="advanced-details">
+            <summary class="advanced-summary">Advanced settings</summary>
+            <div class="advanced-body">
+              <label for="opt-api-key" class="field-label">YouTube Data API key (optional)</label>
+              <input type="password" id="opt-api-key" autocomplete="off" spellcheck="false" class="input-control font-mono" aria-describedby="api-key-help" />
+              <p id="api-key-help" class="advanced-tip">Enter your own key to use its quota for this extraction.</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section id="stats-section" class="stats-section" style="display:none;" aria-label="Extraction progress">
+        <div class="run-panel">
+          <div class="progress-track" aria-hidden="true">
+            <div id="progress-bar" class="progress-bar" style="width: 0%;"></div>
+          </div>
+          <dl class="run-metrics">
+            <div class="metric">
+              <dt>Rows collected</dt>
+              <dd id="stat-count">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Elapsed</dt>
+              <dd id="stat-time">0.0s</dd>
+            </div>
+            <div class="metric">
+              <dt>Rows per second</dt>
+              <dd id="stat-speed">0</dd>
+            </div>
+            <div class="metric metric-status">
+              <dt>Status</dt>
+              <dd id="stat-status" data-state="idle" role="status">Idle</dd>
+            </div>
+          </dl>
+          <p id="run-error" class="run-error" role="alert" hidden></p>
+        </div>
+      </section>
+
+      <section id="results-card" class="panel results-panel" aria-labelledby="results-heading">
+        <div class="results-heading">
+          <h2 id="results-heading">Results</h2>
+          <a id="results-video" class="results-video" target="_blank" rel="noopener" hidden></a>
+          <span id="filtered-count" class="filtered-count"></span>
+        </div>
+        <div id="results-toolbar" class="toolbar" hidden>
+          <div class="search-filter-box">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M20 20l-3.5-3.5"></path>
             </svg>
-            <input 
-              type="text" 
-              id="video-url" 
-              placeholder="Paste a YouTube link or video ID" 
-              autocomplete="off"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-              inputmode="url"
-              enterkeyhint="go"
-            />
-            <button type="button" id="paste-btn" class="btn btn-secondary btn-xs" title="Paste from clipboard">Paste</button>
-            <button type="button" id="clear-btn" class="btn btn-ghost btn-xs" title="Clear input">✕</button>
-          </div>
-          <button id="extract-btn" class="btn btn-primary">
-            <span class="btn-spinner" id="btn-spinner" style="display:none;"></span>
-            <span id="btn-text">Extract Usernames</span>
-          </button>
-          <button id="stop-btn" class="btn btn-danger" style="display:none;">Stop</button>
-        </div>
-        
-        <div class="quick-helpers">
-          <span class="helper-label">Quick test:</span>
-          <button type="button" class="btn-link" id="sample-zoo-btn">"Me at the zoo" (Historic Video)</button>
-          <span class="divider">•</span>
-          <button type="button" class="btn-link" id="sample-music-btn">Trending Music Sample</button>
-        </div>
-      </div>
-
-      <!-- Video Preview (Hidden until fetched) -->
-      <div id="video-preview" class="video-preview" style="display:none;">
-        <img id="prev-thumb" src="" alt="Thumbnail" class="prev-thumb" />
-        <div class="prev-details">
-          <h3 id="prev-title">Video Title</h3>
-          <p id="prev-channel">by Channel Name</p>
-          <a id="prev-link" href="#" target="_blank" rel="noopener" class="link-ext">
-            Open video on YouTube ↗
-          </a>
-        </div>
-      </div>
-
-      <!-- Settings / Extraction Options -->
-      <div class="options-container">
-        <div class="options-grid">
-          <div class="option-field">
-            <label for="opt-limit" class="option-label">Extraction Limit</label>
-            <select id="opt-limit" class="select-control">
-              <option value="50">50 usernames</option>
-              <option value="100" selected>100 usernames</option>
-              <option value="250">250 usernames</option>
-              <option value="500">500 usernames</option>
-              <option value="1000">1,000 usernames</option>
-              <option value="5000">5,000 usernames</option>
-              <option value="0">Unlimited (All comments)</option>
-            </select>
+            <input type="text" id="table-search" placeholder="Filter usernames or comments" aria-label="Filter results" />
           </div>
 
-          <div class="option-field">
-            <label for="opt-unique" class="option-label">Deduplication</label>
-            <select id="opt-unique" class="select-control">
-              <option value="true" selected>Unique Usernames Only (1 per user)</option>
-              <option value="false">All Comments (Allow duplicates)</option>
-            </select>
-          </div>
-
-          <div class="option-field">
-            <label for="opt-sort" class="option-label">Sort Order</label>
-            <select id="opt-sort" class="select-control">
-              <option value="top" selected>Top Comments (Popular First)</option>
-              <option value="newest">Newest Comments First</option>
-            </select>
-          </div>
-
-          <div class="option-field">
-            <label for="opt-replies" class="option-label">Comment Replies</label>
-            <select id="opt-replies" class="select-control">
-              <option value="true" selected>Include Replies</option>
-              <option value="false">Top-Level Comments Only</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Advanced Toggle (API Key) -->
-        <details class="advanced-details">
-          <summary class="advanced-summary">Advanced Settings (Optional YouTube Data API v3 Key)</summary>
-          <div class="advanced-body">
-            <p class="advanced-tip">
-              Leaving this empty uses YouTube's public InnerTube endpoint without requiring any Google Cloud account or API quota. 
-              If you have your own YouTube API Key, you can optionally paste it below:
-            </p>
-            <input type="text" id="opt-api-key" placeholder="AIzaSy... (leave blank to use the public endpoint)" class="input-control font-mono" />
-          </div>
-        </details>
-      </div>
-    </section>
-
-    <!-- Progress & Live Stats Bar (Visible during / after extraction) -->
-    <section id="stats-section" class="stats-section" style="display:none;">
-      <div class="progress-bar-container">
-        <div id="progress-bar" class="progress-bar" style="width: 0%;"></div>
-      </div>
-      <div class="stats-grid">
-        <div class="stat-card">
-          <span class="stat-label">Extracted Usernames</span>
-          <span class="stat-value" id="stat-count">0</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Elapsed Time</span>
-          <span class="stat-value" id="stat-time">0.0s</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Extraction Speed</span>
-          <span class="stat-value" id="stat-speed">0 users/s</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Status</span>
-          <span class="stat-value status-badge" id="stat-status">Idle</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Results Section -->
-    <section id="results-card" class="card results-card" style="display:none;">
-      <!-- Action Toolbar -->
-      <div class="toolbar">
-        <div class="search-filter-box">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input type="text" id="table-search" placeholder="Filter usernames or comments..." />
-          <span id="filtered-count" class="badge-subtle"></span>
-        </div>
-
-        <div class="toolbar-actions">
-          <!-- Direct High-Visibility Download Button -->
-          <button id="quick-csv-btn" class="btn btn-success btn-sm" title="Download all extracted usernames as an Excel-ready CSV file">
-            📥 Download CSV
-          </button>
-
-          <!-- Export Dropdown -->
-          <div class="dropdown" id="export-dropdown">
-            <button type="button" class="btn btn-secondary btn-sm dropdown-btn">
-              📥 Export Data ▾
+          <div class="toolbar-actions">
+            <button id="quick-csv-btn" class="btn btn-dark btn-sm" title="Download as an Excel-ready CSV">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>
+              </svg>
+              Download CSV
             </button>
-            <div class="dropdown-menu">
-              <button type="button" class="dropdown-item" id="export-csv-btn">📊 Excel CSV (.csv)</button>
-              <button type="button" class="dropdown-item" id="export-json-btn">📦 JSON Data (.json)</button>
-              <button type="button" class="dropdown-item" id="export-txt-btn">📄 Text File (.txt)</button>
-            </div>
-          </div>
 
-          <!-- Copy Dropdown -->
-          <div class="dropdown" id="copy-dropdown">
-            <button type="button" class="btn btn-secondary btn-sm dropdown-btn">
-              📋 Copy Usernames ▾
+            <div class="dropdown" id="export-dropdown">
+              <button type="button" class="btn btn-secondary btn-sm dropdown-btn" aria-controls="export-options" aria-expanded="false">
+                Export
+                <svg class="chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div id="export-options" class="dropdown-menu">
+                <button type="button" class="dropdown-item" id="export-csv-btn">CSV (.csv)</button>
+                <button type="button" class="dropdown-item" id="export-json-btn">JSON (.json)</button>
+                <button type="button" class="dropdown-item" id="export-txt-btn">Text (.txt)</button>
+              </div>
+            </div>
+
+            <div class="dropdown" id="copy-dropdown">
+              <button type="button" class="btn btn-secondary btn-sm dropdown-btn" aria-controls="copy-options" aria-expanded="false">
+                Copy
+                <svg class="chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </button>
+              <div id="copy-options" class="dropdown-menu">
+                <button type="button" class="dropdown-item" id="copy-handles-btn">Handles (@name)</button>
+                <button type="button" class="dropdown-item" id="copy-clean-btn">Names without @</button>
+                <button type="button" class="dropdown-item" id="copy-urls-btn">Profile URLs</button>
+                <button type="button" class="dropdown-item" id="copy-channels-btn">Channel IDs</button>
+              </div>
+            </div>
+
+            <button id="raffle-btn" class="btn btn-secondary btn-sm">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M3 6h3c4 0 8 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 4-3 5-5m2-3c2-3 3-4 5-4h3m-4-4 4 4-4 4"/>
+              </svg>
+              Pick winner
             </button>
-            <div class="dropdown-menu">
-              <button type="button" class="dropdown-item" id="copy-handles-btn">Copy Handles (@username)</button>
-              <button type="button" class="dropdown-item" id="copy-clean-btn">Copy Clean (no @)</button>
-              <button type="button" class="dropdown-item" id="copy-urls-btn">Copy Profile URLs</button>
-              <button type="button" class="dropdown-item" id="copy-channels-btn">Copy Channel IDs</button>
-            </div>
           </div>
+        </div>
 
-          <!-- Raffle / Winner Picker -->
-          <button id="raffle-btn" class="btn btn-accent btn-sm">
-            🎲 Pick Winner
-          </button>
+        <div class="table-wrapper" tabindex="0" role="region" aria-label="Extraction results table">
+          <table class="data-table" id="data-table" aria-labelledby="results-heading">
+            <thead>
+              <tr>
+                <th class="col-index">#</th>
+                <th class="col-user">User</th>
+                <th>Comment</th>
+                <th class="col-likes">Likes</th>
+                <th class="col-type">Type</th>
+                <th class="col-channel">Channel ID</th>
+                <th class="col-action"><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="table-body">
+              <!-- Rows are added as results stream in. -->
+            </tbody>
+          </table>
         </div>
-      </div>
-
-      <!-- Data Table -->
-      <div class="table-wrapper">
-        <table class="data-table" id="data-table">
-          <thead>
-            <tr>
-              <th width="50">#</th>
-              <th width="60">Avatar</th>
-              <th>Username / Handle</th>
-              <th>Channel ID</th>
-              <th>Comment Preview</th>
-              <th width="90">Likes</th>
-              <th width="80">Type</th>
-              <th width="80">Action</th>
-            </tr>
-          </thead>
-          <tbody id="table-body">
-            <!-- Dynamically populated -->
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- Empty State -->
-    <div id="empty-state" class="empty-state card">
-      <div class="empty-icon">📺</div>
-      <h2>Ready to Extract Usernames</h2>
-      <p>Paste any YouTube video link above (standard video, YouTube Shorts, or embed link) and click <strong>Extract Usernames</strong>.</p>
-      <div class="features-list">
-        <div class="feature-item">
-          <span class="check">✓</span>
-          <span><strong>No API Key Required</strong> — Works immediately without login or quota restrictions</span>
-        </div>
-        <div class="feature-item">
-          <span class="check">✓</span>
-          <span><strong>Deduplicated Lists</strong> — Automatically extracts unique usernames for giveaways, contests, or research</span>
-        </div>
-        <div class="feature-item">
-          <span class="check">✓</span>
-          <span><strong>Live Real-Time Streaming</strong> — Watch usernames stream into your browser as they are found</span>
-        </div>
-        <div class="feature-item">
-          <span class="check">✓</span>
-          <span><strong>Instant Exporting</strong> — 1-click export to CSV, JSON, TXT, or clipboard</span>
-        </div>
-      </div>
-    </div>
+        <p id="empty-state" class="empty-state">Run an extraction to see the commenters here.</p>
+      </section>
+    </main>
   </div>
 
-  <!-- Raffle / Winner Picker Modal -->
-  <div id="raffle-modal" class="modal-backdrop" style="display:none;">
-    <div class="modal card">
-      <div class="modal-header">
-        <h3>🎲 Pick Random Contest Winner</h3>
-        <button id="close-modal-btn" class="btn-ghost btn-xs">✕</button>
+  <dialog id="raffle-modal" class="modal" aria-labelledby="raffle-title">
+    <div class="modal-header">
+      <div>
+        <h2 id="raffle-title">Pick a random winner</h2>
+        <p class="modal-desc">Each commenter gets one entry.</p>
       </div>
-      <div class="modal-body">
-        <p class="modal-desc">Pick random winners from the extracted unique users for giveaways and raffles.</p>
-        
-        <div class="modal-field">
-          <label for="winner-count" class="field-label">Number of Winners:</label>
-          <input type="number" id="winner-count" min="1" max="50" value="1" class="input-control" />
-        </div>
-
-        <div class="modal-field-checkbox">
-          <label>
-            <input type="checkbox" id="exclude-creator" checked />
-            Exclude Video Creator / Channel Owner
-          </label>
-        </div>
-
-        <div id="raffle-winners-container" class="winners-container" style="display:none;">
-          <h4>🎉 Selected Winner(s):</h4>
-          <div id="winners-list" class="winners-list"></div>
-        </div>
-
-        <div class="modal-actions">
-          <button id="spin-winner-btn" class="btn btn-accent btn-block">
-            ✨ Roll & Pick Winner!
-          </button>
-        </div>
-      </div>
+      <button id="close-modal-btn" class="icon-btn" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+      </button>
     </div>
-  </div>
+    <form id="raffle-form">
+      <div class="modal-field">
+        <label for="winner-count" class="field-label">Number of winners</label>
+        <input type="number" id="winner-count" min="1" max="50" value="1" required autofocus class="input-control" />
+      </div>
 
-  <!-- Toast Notification -->
-  <div id="toast" class="toast"></div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="exclude-creator" checked />
+        <span id="creator-label">Exclude the video creator</span>
+      </label>
+
+      <p id="draw-message" role="status" hidden></p>
+      <div id="raffle-winners-container" class="winners-container" hidden>
+        <h3>Selected winners</h3>
+        <div id="winners-list" class="winners-list"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="submit" id="spin-winner-btn" class="btn btn-primary btn-block">Pick winner</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
 
   <script src="/static/app.js"></script>
 </body>

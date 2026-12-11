@@ -5,7 +5,8 @@
 // State
 let eventSource = null;
 let extractedUsers = [];
-let videoMetadata = null;
+let resultMetadata = null;
+let matchingRows = 0;
 let startTime = null;
 let timerInterval = null;
 let currentLimit = 100;
@@ -18,8 +19,6 @@ const pasteBtn = document.getElementById("paste-btn");
 const clearBtn = document.getElementById("clear-btn");
 const extractBtn = document.getElementById("extract-btn");
 const stopBtn = document.getElementById("stop-btn");
-const btnSpinner = document.getElementById("btn-spinner");
-const btnText = document.getElementById("btn-text");
 
 // Samples
 const sampleZooBtn = document.getElementById("sample-zoo-btn");
@@ -46,9 +45,11 @@ const statCount = document.getElementById("stat-count");
 const statTime = document.getElementById("stat-time");
 const statSpeed = document.getElementById("stat-speed");
 const statStatus = document.getElementById("stat-status");
+const runError = document.getElementById("run-error");
 
 // Results
-const resultsCard = document.getElementById("results-card");
+const resultsToolbar = document.getElementById("results-toolbar");
+const resultsVideo = document.getElementById("results-video");
 const emptyState = document.getElementById("empty-state");
 const tableBody = document.getElementById("table-body");
 const tableSearch = document.getElementById("table-search");
@@ -60,26 +61,28 @@ const raffleModal = document.getElementById("raffle-modal");
 const closeModalBtn = document.getElementById("close-modal-btn");
 const winnerCountInput = document.getElementById("winner-count");
 const excludeCreatorCheck = document.getElementById("exclude-creator");
-const spinWinnerBtn = document.getElementById("spin-winner-btn");
+const raffleForm = document.getElementById("raffle-form");
+const drawMessage = document.getElementById("draw-message");
 const winnersContainer = document.getElementById("raffle-winners-container");
 const winnersList = document.getElementById("winners-list");
 
 // Toast
 const toast = document.getElementById("toast");
+let toastTimeout;
 
 // Initialize Event Listeners
 document.addEventListener("DOMContentLoaded", () => {
   setupInputListeners();
-  setupOptionListeners();
   setupActionListeners();
   setupRaffleListeners();
 });
 
 // Toast notification helper
 function showToast(message, duration = 3000) {
+  clearTimeout(toastTimeout);
   toast.textContent = message;
   toast.classList.add("show");
-  setTimeout(() => {
+  toastTimeout = setTimeout(() => {
     toast.classList.remove("show");
   }, duration);
 }
@@ -89,39 +92,35 @@ function setupInputListeners() {
   let debounceTimeout = null;
   urlInput.addEventListener("input", () => {
     clearTimeout(debounceTimeout);
-    debounceTimeout = setTimeout(() => {
-      const val = urlInput.value.trim();
-      if (val.length >= 11) {
-        fetchVideoPreview(val);
-      }
-    }, 400);
+    videoPreview.style.display = "none";
+    const url = urlInput.value.trim();
+    if (url.length >= 11) debounceTimeout = setTimeout(() => fetchVideoPreview(url), 400);
   });
 
   pasteBtn.addEventListener("click", async () => {
     try {
       const text = await navigator.clipboard.readText();
       urlInput.value = text.trim();
-      fetchVideoPreview(text.trim());
+      urlInput.dispatchEvent(new Event("input"));
     } catch (err) {
-      showToast("Clipboard access denied. Please paste manually (Ctrl+V).");
+      showToast("Clipboard access was denied. Paste the link manually.");
     }
   });
 
   clearBtn.addEventListener("click", () => {
     urlInput.value = "";
-    videoPreview.style.display = "none";
-    videoMetadata = null;
+    urlInput.dispatchEvent(new Event("input"));
     urlInput.focus();
   });
 
   sampleZooBtn.addEventListener("click", () => {
     urlInput.value = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
-    fetchVideoPreview(urlInput.value);
+    urlInput.dispatchEvent(new Event("input"));
   });
 
   sampleMusicBtn.addEventListener("click", () => {
     urlInput.value = "https://www.youtube.com/watch?v=kJQP7kiw5Fk"; // Despacito
-    fetchVideoPreview(urlInput.value);
+    urlInput.dispatchEvent(new Event("input"));
   });
 
   // Mobile keyboards show a "Go" key; treat Enter as "start extraction".
@@ -142,28 +141,32 @@ async function fetchVideoPreview(url) {
     const res = await fetch(`/api/info?url=${encodeURIComponent(url)}`);
     if (res.ok) {
       const data = await res.json();
-      videoMetadata = data;
-      prevThumb.src = data.thumbnail;
-      prevTitle.textContent = data.title;
-      prevChannel.textContent = `by ${data.uploader}`;
-      prevLink.href = data.watch_url;
-      videoPreview.style.display = "flex";
+      if (urlInput.value.trim() === url) showVideoPreview(data);
     }
   } catch (e) {
     // Silent fail for preview
   }
 }
 
+function showVideoPreview(meta) {
+  prevThumb.hidden = !meta.thumbnail;
+  if (meta.thumbnail) prevThumb.src = meta.thumbnail;
+  prevTitle.textContent = meta.title;
+  prevChannel.textContent = meta.uploader;
+  prevLink.href = meta.watch_url || `https://www.youtube.com/watch?v=${encodeURIComponent(meta.video_id)}`;
+  videoPreview.style.display = "flex";
+}
+
 // Extraction logic
 function startExtraction() {
   if (isExtracting) {
-    showToast("An extraction is already running. Stop it before starting a new one.");
+    showToast("An extraction is already running. Stop it before starting another.");
     return;
   }
 
   const url = urlInput.value.trim();
   if (!url) {
-    showToast("Please enter a YouTube video URL first.");
+    showToast("Enter a YouTube video link or ID first.");
     urlInput.focus();
     return;
   }
@@ -171,9 +174,10 @@ function startExtraction() {
 
   // Clear previous results
   extractedUsers = [];
+  resultMetadata = null;
+  matchingRows = 0;
   tableBody.innerHTML = "";
   tableSearch.value = "";
-  filteredCount.textContent = "";
 
   currentLimit = parseInt(optLimit.value, 10);
   const isUnique = optUnique.value === "true";
@@ -185,18 +189,20 @@ function startExtraction() {
   extractBtn.disabled = true;
   extractBtn.style.display = "none";
   stopBtn.style.display = "inline-flex";
-  btnSpinner.style.display = "inline-block";
-
   statsSection.style.display = "flex";
-  resultsCard.style.display = "block";
-  emptyState.style.display = "none";
+  resultsToolbar.hidden = false;
+  resultsVideo.hidden = true;
+  runError.textContent = "";
+  runError.hidden = true;
 
   progressBar.style.width = "0%";
+  progressBar.parentElement.hidden = currentLimit === 0;
   statCount.textContent = "0";
   statTime.textContent = "0.0s";
-  statSpeed.textContent = "0 users/s";
-  statStatus.textContent = "Scanning comments...";
-  statStatus.style.color = "#38bdf8";
+  statSpeed.textContent = "0";
+  statStatus.textContent = "Running";
+  statStatus.dataset.state = "running";
+  updateResultState();
 
   startTime = Date.now();
   clearInterval(timerInterval);
@@ -224,12 +230,11 @@ function startExtraction() {
     if (token !== streamToken) return;
     try {
       const meta = JSON.parse(e.data);
-      videoMetadata = meta;
-      prevThumb.src = meta.thumbnail;
-      prevTitle.textContent = meta.title;
-      prevChannel.textContent = `by ${meta.uploader}`;
-      prevLink.href = meta.watch_url;
-      videoPreview.style.display = "flex";
+      resultMetadata = meta;
+      resultsVideo.textContent = meta.title;
+      resultsVideo.href = meta.watch_url || `https://www.youtube.com/watch?v=${encodeURIComponent(meta.video_id)}`;
+      resultsVideo.hidden = false;
+      if (urlInput.value.trim() === url) showVideoPreview(meta);
     } catch (err) {}
   });
 
@@ -244,9 +249,6 @@ function startExtraction() {
       if (currentLimit > 0) {
         const pct = Math.min(100, Math.round((extractedUsers.length / currentLimit) * 100));
         progressBar.style.width = `${pct}%`;
-      } else {
-        // Indeterminate/pulse progress for unlimited
-        progressBar.style.width = "100%";
       }
     } catch (err) {}
   });
@@ -255,19 +257,19 @@ function startExtraction() {
     if (token !== streamToken) return;
     try {
       const prog = JSON.parse(e.data);
-      statSpeed.textContent = `${prog.speed} users/s`;
+      statSpeed.textContent = prog.speed;
     } catch (err) {}
   });
 
   eventSource.addEventListener("done", (e) => {
     if (token !== streamToken) return;
     try {
-      const doneInfo = JSON.parse(e.data);
-      statStatus.textContent = "Completed";
-      statStatus.style.color = "#34d399";
-      progressBar.style.width = "100%";
-      showToast(`Extraction complete! Found ${extractedUsers.length} usernames.`);
-    } catch (err) {}
+      const summary = JSON.parse(e.data);
+      if (Number.isFinite(summary.rate)) statSpeed.textContent = summary.rate;
+    } catch { /* Keep the latest streamed rate. */ }
+    statStatus.textContent = "Complete";
+    statStatus.dataset.state = "done";
+    progressBar.style.width = "100%";
     // Close explicitly so EventSource cannot auto-reconnect and re-run the
     // extraction (which would append duplicate users).
     finishExtraction();
@@ -275,14 +277,14 @@ function startExtraction() {
 
   eventSource.addEventListener("error", (e) => {
     if (token !== streamToken) return;
+    statStatus.textContent = "Failed";
+    statStatus.dataset.state = "failed";
+    let reason = "The stream was interrupted. Check the video link and try again.";
     if (e.data) {
-      try {
-        const err = JSON.parse(e.data);
-        showToast(`Extraction note: ${err.error}`);
-      } catch (ex) {}
-    } else {
-      showToast("Connection to the extraction stream was lost.");
+      try { reason = JSON.parse(e.data).error || reason; } catch { /* Use the connection message. */ }
     }
+    runError.textContent = reason;
+    runError.hidden = false;
     finishExtraction();
   });
 }
@@ -296,13 +298,8 @@ window.addEventListener("beforeunload", () => {
 });
 
 function stopExtraction() {
-  if (eventSource) {
-    eventSource.close();
-    eventSource = null;
-  }
-  statStatus.textContent = "Stopped by user";
-  statStatus.style.color = "#f59e0b";
-  showToast(`Stopped. Retained ${extractedUsers.length} extracted usernames.`);
+  statStatus.textContent = "Stopped";
+  statStatus.dataset.state = "stopped";
   finishExtraction();
 }
 
@@ -315,10 +312,11 @@ function finishExtraction() {
   streamToken++;
   isExtracting = false;
   clearInterval(timerInterval);
+  updateTimer();
   extractBtn.disabled = false;
   extractBtn.style.display = "inline-flex";
   stopBtn.style.display = "none";
-  btnSpinner.style.display = "none";
+  updateResultState();
 }
 
 function updateTimer() {
@@ -331,10 +329,6 @@ function updateTimer() {
 function appendTableRow(user, index) {
   const tr = document.createElement("tr");
 
-  // Fallback avatar generator
-  const avatarSrc = escapeHtml(
-    user.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg"
-  );
   const profileUrl = user.profile_url ? escapeHtml(user.profile_url) : "#";
   const channelUrl = user.channel_url ? escapeHtml(user.channel_url) : "#";
   const author = escapeHtml(user.author);
@@ -345,42 +339,40 @@ function appendTableRow(user, index) {
   tr.innerHTML = `
     <td>${index}</td>
     <td>
-      <img src="${avatarSrc}" alt="" class="user-avatar" loading="lazy" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'32\\' height=\\'32\\' fill=\\'%23555\\'><circle cx=\\'16\\' cy=\\'16\\' r=\\'16\\'/></svg>'" />
-    </td>
-    <td>
-      <a href="${profileUrl}" target="_blank" rel="noopener noreferrer" class="user-link">
-        ${author}
-      </a>
-    </td>
-    <td class="channel-id-cell">
-      ${channelId ? `<a href="${channelUrl}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none;">${channelId}</a>` : '—'}
-    </td>
-    <td>
-      <div class="comment-preview" title="${text}">
-        ${text}
+      <div class="user-cell">
+        ${avatarMarkup(user)}
+        <a href="${profileUrl}" target="_blank" rel="noopener noreferrer" class="user-link">${author}</a>
       </div>
     </td>
-    <td>👍 ${likes}</td>
     <td>
-      <span class="${user.is_reply ? 'reply-badge' : 'top-badge'}">
-        ${user.is_reply ? 'Reply' : 'Top'}
+      <div class="comment-preview" title="${text}">${text}</div>
+    </td>
+    <td class="likes-cell">${likes}</td>
+    <td>
+      <span class="${user.is_reply ? "reply-badge" : "top-badge"}">
+        ${user.is_reply ? "Reply" : "Top"}
       </span>
     </td>
-    <td>
-      <button class="btn btn-ghost btn-xs copy-row-btn" data-author="${author}" title="Copy Handle">
-        Copy
-      </button>
+    <td class="channel-id-cell">
+      ${channelId ? `<a href="${channelUrl}" target="_blank" rel="noopener noreferrer">${channelId}</a>` : "—"}
+    </td>
+    <td class="action-cell">
+      <button type="button" class="btn btn-ghost btn-xs copy-row-btn" data-author="${author}" aria-label="Copy ${author}">Copy</button>
     </td>
   `;
 
-  // Row copy button
-  tr.querySelector(".copy-row-btn").addEventListener("click", function() {
-    const author = this.getAttribute("data-author");
-    navigator.clipboard.writeText(author);
-    showToast(`Copied ${author}`);
-  });
-
+  filterRow(tr, user, tableSearch.value.trim().toLowerCase());
   tableBody.appendChild(tr);
+  updateResultState();
+}
+
+function avatarMarkup(user) {
+  const name = (user.username || user.author || "").replace(/^@/, "");
+  const initial = Array.from(name)[0] || "?";
+  const photo = user.photo
+    ? `<img src="${escapeHtml(user.photo)}" alt="" loading="lazy" onerror="this.remove()">`
+    : "";
+  return `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial.toUpperCase())}${photo}</span>`;
 }
 
 function escapeHtml(str) {
@@ -402,57 +394,69 @@ function csvSafeValue(value) {
   return text;
 }
 
-// Table Search / Filter
+function filterRow(row, user, query) {
+  row.hidden = Boolean(query) && ![user.author, user.text, user.channel_id, user.likes, user.is_reply ? "Reply" : "Top"]
+    .some(value => String(value || "").toLowerCase().includes(query));
+  if (!row.hidden) matchingRows++;
+}
+
+function updateResultState() {
+  const total = extractedUsers.length;
+  const filtering = Boolean(tableSearch.value.trim());
+  filteredCount.textContent = filtering ? `Showing ${matchingRows.toLocaleString()} of ${total.toLocaleString()}` : "";
+  emptyState.hidden = matchingRows > 0;
+  if (!emptyState.hidden) {
+    if (total) emptyState.textContent = "No matches. Try another username or comment.";
+    else if (isExtracting) emptyState.textContent = "Waiting for comments…";
+    else emptyState.textContent = "No usernames collected.";
+  }
+}
+
+async function copyText(text, confirmation) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(confirmation);
+  } catch {
+    showToast("Clipboard access is unavailable. Select the text to copy it or use Export.");
+  }
+}
+
 function setupActionListeners() {
   tableSearch.addEventListener("input", () => {
     const query = tableSearch.value.trim().toLowerCase();
-    const rows = tableBody.querySelectorAll("tr");
-    let visible = 0;
+    matchingRows = 0;
+    extractedUsers.forEach((user, index) => filterRow(tableBody.rows[index], user, query));
+    updateResultState();
+  });
 
-    rows.forEach((row) => {
-      const text = row.textContent.toLowerCase();
-      if (!query || text.includes(query)) {
-        row.style.display = "";
-        visible++;
-      } else {
-        row.style.display = "none";
-      }
-    });
-
-    if (query) {
-      filteredCount.textContent = `Showing ${visible} of ${rows.length}`;
-    } else {
-      filteredCount.textContent = "";
-    }
+  tableBody.addEventListener("click", (e) => {
+    const button = e.target.closest(".copy-row-btn");
+    if (button) copyText(button.dataset.author, `Copied ${button.dataset.author}`);
   });
 
   // Copy Dropdown Options
   document.getElementById("copy-handles-btn").addEventListener("click", () => {
     if (!extractedUsers.length) return showToast("No usernames to copy.");
-    const handles = extractedUsers.map(u => u.author).join("\n");
-    navigator.clipboard.writeText(handles);
-    showToast(`Copied ${extractedUsers.length} handles to clipboard!`);
+    const handles = extractedUsers.map((u) => u.author).join("\n");
+    copyText(handles, `Copied ${extractedUsers.length.toLocaleString()} handles.`);
   });
 
   document.getElementById("copy-clean-btn").addEventListener("click", () => {
     if (!extractedUsers.length) return showToast("No usernames to copy.");
-    const clean = extractedUsers.map(u => u.username).join("\n");
-    navigator.clipboard.writeText(clean);
-    showToast(`Copied ${extractedUsers.length} usernames (clean) to clipboard!`);
+    const clean = extractedUsers.map((u) => u.username).join("\n");
+    copyText(clean, `Copied ${extractedUsers.length.toLocaleString()} usernames.`);
   });
 
   document.getElementById("copy-urls-btn").addEventListener("click", () => {
-    if (!extractedUsers.length) return showToast("No URLs to copy.");
-    const urls = extractedUsers.map(u => u.profile_url).join("\n");
-    navigator.clipboard.writeText(urls);
-    showToast(`Copied ${extractedUsers.length} profile URLs to clipboard!`);
+    if (!extractedUsers.length) return showToast("No profile URLs to copy.");
+    const urls = extractedUsers.map((u) => u.profile_url).join("\n");
+    copyText(urls, `Copied ${extractedUsers.length.toLocaleString()} profile URLs.`);
   });
 
   document.getElementById("copy-channels-btn").addEventListener("click", () => {
-    if (!extractedUsers.length) return showToast("No Channel IDs to copy.");
-    const channels = extractedUsers.map(u => u.channel_id).filter(Boolean).join("\n");
-    navigator.clipboard.writeText(channels);
-    showToast(`Copied ${extractedUsers.length} Channel IDs to clipboard!`);
+    const channels = extractedUsers.map((u) => u.channel_id).filter(Boolean);
+    if (!channels.length) return showToast("No channel IDs to copy.");
+    copyText(channels.join("\n"), `Copied ${channels.length.toLocaleString()} channel IDs.`);
   });
 
   // Direct CSV Download Button
@@ -471,23 +475,30 @@ function setupActionListeners() {
   const expTxt = document.getElementById("export-txt-btn");
   if (expTxt) expTxt.addEventListener("click", exportTXT);
 
-  // Toggle Dropdowns on Click
-  document.querySelectorAll(".dropdown-btn").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const parent = btn.closest(".dropdown");
-      const wasOpen = parent.classList.contains("open");
-      document.querySelectorAll(".dropdown").forEach(d => d.classList.remove("open"));
-      if (!wasOpen) {
-        parent.classList.add("open");
-      }
-    });
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest(".dropdown-btn");
+    const wasOpen = button?.getAttribute("aria-expanded") === "true";
+    closeDropdown(Boolean(e.target.closest(".dropdown-item")));
+    if (button && !wasOpen) {
+      button.closest(".dropdown").classList.add("open");
+      button.setAttribute("aria-expanded", "true");
+    }
   });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDropdown(true);
+  });
+  document.addEventListener("focusin", (e) => {
+    if (!e.target.closest(".dropdown.open")) closeDropdown();
+  });
+}
 
-  // Close open dropdowns when clicking anywhere else
-  document.addEventListener("click", () => {
-    document.querySelectorAll(".dropdown").forEach(d => d.classList.remove("open"));
-  });
+function closeDropdown(restoreFocus = false) {
+  const open = document.querySelector(".dropdown.open");
+  if (!open) return;
+  const button = open.querySelector(".dropdown-btn");
+  open.classList.remove("open");
+  button.setAttribute("aria-expanded", "false");
+  if (restoreFocus) button.focus();
 }
 
 // CSV Export
@@ -508,15 +519,15 @@ function exportCSV() {
     ]);
 
     const csvContent = "\uFEFF" + [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n");
-    const videoId = videoMetadata?.video_id || "list";
+    const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.csv`;
     downloadBlob(csvContent, "text/csv;charset=utf-8;", filename, "/api/download/csv", { users: extractedUsers, video_id: videoId });
-    showToast("✓ CSV download started!");
+    showToast("CSV download started.");
   } else {
     // If table is empty, check if user has entered a video URL
     const url = urlInput.value.trim();
     if (url) {
-      showToast("Downloading CSV directly from YouTube video link...");
+      showToast("Generating CSV from the video link.");
       const limit = optLimit.value;
       const sort = optSort.value;
       const unique = optUnique.value;
@@ -524,7 +535,7 @@ function exportCSV() {
       const directUrl = `/api/download?url=${encodeURIComponent(url)}&format=csv&limit=${limit}&sort=${sort}&unique=${unique}&replies=${replies}`;
       window.location.href = directUrl;
     } else {
-      showToast("Please enter a YouTube video URL first or click Extract Usernames.");
+      showToast("Enter a video link or run an extraction first.");
       urlInput.focus();
     }
   }
@@ -534,18 +545,18 @@ function exportCSV() {
 function exportJSON() {
   if (extractedUsers.length > 0) {
     const dataStr = JSON.stringify(extractedUsers, null, 2);
-    const videoId = videoMetadata?.video_id || "list";
+    const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.json`;
     downloadBlob(dataStr, "application/json;charset=utf-8;", filename, "/api/download/json", { users: extractedUsers, video_id: videoId });
-    showToast("✓ JSON download started!");
+    showToast("JSON download started.");
   } else {
     const url = urlInput.value.trim();
     if (url) {
-      showToast("Downloading JSON directly from YouTube video link...");
+      showToast("Generating JSON from the video link.");
       const directUrl = `/api/download?url=${encodeURIComponent(url)}&format=json&limit=${optLimit.value}&sort=${optSort.value}&unique=${optUnique.value}&replies=${optReplies.value}`;
       window.location.href = directUrl;
     } else {
-      showToast("Please enter a YouTube video URL first.");
+      showToast("Enter a video link or run an extraction first.");
       urlInput.focus();
     }
   }
@@ -555,18 +566,18 @@ function exportJSON() {
 function exportTXT() {
   if (extractedUsers.length > 0) {
     const content = extractedUsers.map(u => u.author).join("\n");
-    const videoId = videoMetadata?.video_id || "list";
+    const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.txt`;
     downloadBlob(content, "text/plain;charset=utf-8;", filename, "/api/download/txt", { users: extractedUsers, video_id: videoId });
-    showToast("✓ TXT download started!");
+    showToast("Text download started.");
   } else {
     const url = urlInput.value.trim();
     if (url) {
-      showToast("Downloading TXT directly from YouTube video link...");
+      showToast("Generating text file from the video link.");
       const directUrl = `/api/download?url=${encodeURIComponent(url)}&format=txt&limit=${optLimit.value}&sort=${optSort.value}&unique=${optUnique.value}&replies=${optReplies.value}`;
       window.location.href = directUrl;
     } else {
-      showToast("Please enter a YouTube video URL first.");
+      showToast("Enter a video link or run an extraction first.");
       urlInput.focus();
     }
   }
@@ -620,88 +631,92 @@ function downloadBlob(content, type, filename, fallbackEndpoint = null, fallback
 }
 
 // Raffle / Random Winner Picker
+function creatorIdentity() {
+  const url = resultMetadata?.uploader_url;
+  if (!url) return null;
+  try {
+    const path = decodeURIComponent(new URL(url).pathname).replace(/\/$/, "");
+    if (path.startsWith("/channel/")) return { channelId: path.slice("/channel/".length) };
+    if (path.startsWith("/@")) return { handle: path.slice(1).toLowerCase() };
+  } catch { /* A video can have preview data without a channel URL. */ }
+  return null;
+}
+
 function setupRaffleListeners() {
+  let creator;
   raffleBtn.addEventListener("click", () => {
     if (!extractedUsers.length) {
-      showToast("Please extract usernames first before picking a winner.");
+      showToast("Extract usernames before picking a winner.");
       return;
     }
-    raffleModal.style.display = "flex";
-    winnersContainer.style.display = "none";
-    winnersList.innerHTML = "";
+    creator = creatorIdentity();
+    excludeCreatorCheck.disabled = !creator;
+    document.getElementById("creator-label").textContent = creator
+      ? "Exclude the video creator" : "Creator exclusion unavailable for this video";
+    winnersContainer.hidden = true;
+    drawMessage.hidden = true;
+    winnersList.replaceChildren();
+    raffleModal.showModal();
   });
 
-  closeModalBtn.addEventListener("click", () => {
-    raffleModal.style.display = "none";
-  });
-
+  closeModalBtn.addEventListener("click", () => raffleModal.close());
   raffleModal.addEventListener("click", (e) => {
     if (e.target === raffleModal) {
-      raffleModal.style.display = "none";
+      const rect = raffleModal.getBoundingClientRect();
+      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
+        raffleModal.close();
+      }
     }
   });
 
-  spinWinnerBtn.addEventListener("click", () => {
-    const numWinners = Math.max(1, parseInt(winnerCountInput.value, 10) || 1);
-    const excludeCreator = excludeCreatorCheck.checked;
-    const uploader = (videoMetadata?.uploader || "").toLowerCase();
-
-    // Pool of eligible users
-    let eligible = [...extractedUsers];
-    if (excludeCreator && uploader) {
-      eligible = eligible.filter(u => {
-        const auth = u.author.toLowerCase().replace("@", "");
-        return !auth.includes(uploader) && !uploader.includes(auth);
-      });
+  raffleForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const uniqueUsers = new Map();
+    for (const user of extractedUsers) {
+      const handle = user.author.toLowerCase();
+      const isCreator = creator?.handle === handle || (user.channel_id && creator?.channelId === user.channel_id);
+      if (excludeCreatorCheck.checked && isCreator) continue;
+      const key = user.channel_id || handle;
+      if (!uniqueUsers.has(key)) uniqueUsers.set(key, user);
     }
+    const eligible = Array.from(uniqueUsers.values());
+    winnersList.replaceChildren();
+    winnersContainer.hidden = true;
 
     if (!eligible.length) {
-      showToast("No eligible users found for raffle.");
+      drawMessage.textContent = "No eligible commenters for this draw.";
+      drawMessage.hidden = false;
       return;
     }
 
-    // Shuffle pool
-    const shuffled = [...eligible].sort(() => 0.5 - Math.random());
-    const selected = shuffled.slice(0, Math.min(numWinners, shuffled.length));
+    // Sample without replacement so every eligible commenter has an equal chance.
+    const count = Math.min(winnerCountInput.valueAsNumber, eligible.length);
+    for (let i = 0; i < count; i++) {
+      const pick = i + Math.floor(Math.random() * (eligible.length - i));
+      [eligible[i], eligible[pick]] = [eligible[pick], eligible[i]];
+    }
+    const selected = eligible.slice(0, count);
 
     // Display winners
-    winnersList.innerHTML = "";
     selected.forEach((winner, idx) => {
       const card = document.createElement("div");
       card.className = "winner-card";
-      const avatarSrc = escapeHtml(
-        winner.photo || "https://www.gstatic.com/youtube/img/creator/avatar/default_avatar.svg"
-      );
       const winnerText = escapeHtml((winner.text || "").slice(0, 50));
       const winnerChannel = escapeHtml(winner.channel_id || "");
+      const meta = [winnerChannel, winnerText ? `"${winnerText}"` : ""].filter(Boolean).join(" · ");
       card.innerHTML = `
-        <span style="font-weight:700;color:#c4b5fd;">#${idx + 1}</span>
-        <img src="${avatarSrc}" alt="" />
+        <span class="winner-rank">#${idx + 1}</span>
+        ${avatarMarkup(winner)}
         <div class="winner-info">
           <span class="winner-name">${escapeHtml(winner.author)}</span>
-          <span class="winner-channel">${winnerChannel} • "${winnerText}"</span>
+          <span class="winner-channel">${meta}</span>
         </div>
       `;
       winnersList.appendChild(card);
     });
 
-    winnersContainer.style.display = "block";
-
-    // Trigger celebration confetti
-    try {
-      if (typeof confetti === "function") {
-        confetti({
-          particleCount: 100,
-          spread: 70,
-          origin: { y: 0.6 }
-        });
-      }
-    } catch (e) {}
-
-    showToast(`🎉 Picked ${selected.length} winner(s)!`);
+    winnersContainer.hidden = false;
+    drawMessage.textContent = `${count} winner${count === 1 ? "" : "s"} selected from ${eligible.length} eligible commenters.`;
+    drawMessage.hidden = false;
   });
-}
-
-function setupOptionListeners() {
-  // Any change in options can provide instant feedback if desired
 }
