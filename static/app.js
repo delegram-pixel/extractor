@@ -17,6 +17,10 @@ let currentRunUrl = "";
 
 const HISTORY_KEY = "yt-extractor-history-v1";
 const HISTORY_LIMIT = 8;
+const SNAPSHOT_DB_NAME = "yt-extractor-snapshots";
+const SNAPSHOT_STORE = "snapshots";
+let snapshotDbPromise = null;
+let snapshotWriteQueue = Promise.resolve();
 
 // DOM Elements
 const urlInput = document.getElementById("video-url");
@@ -59,6 +63,7 @@ const emptyState = document.getElementById("empty-state");
 const tableBody = document.getElementById("table-body");
 const tableSearch = document.getElementById("table-search");
 const filteredCount = document.getElementById("filtered-count");
+const raffleDesc = document.getElementById("raffle-desc");
 
 // Raffle Modal
 const raffleBtn = document.getElementById("raffle-btn");
@@ -148,16 +153,208 @@ function setupInputListeners() {
   historyClearBtn.addEventListener("click", () => {
     saveHistory([]);
     renderHistory();
+    // Queue the clear behind any in-flight snapshot writes.
+    snapshotWriteQueue = snapshotWriteQueue
+      .then(() => clearSnapshots())
+      .catch((err) => console.warn("Could not clear saved extraction snapshots:", err));
   });
 
   historyList.addEventListener("click", (e) => {
+    const rerunBtn = e.target.closest(".history-rerun");
     const item = e.target.closest(".history-item");
-    if (!item) return;
-    urlInput.value = item.dataset.url;
-    urlInput.dispatchEvent(new Event("input"));
-    urlInput.focus();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!rerunBtn && !item) return;
+
+    if (rerunBtn) {
+      if (isExtracting) {
+        showToast("An extraction is already running. Stop it before starting another.");
+        return;
+      }
+      loadUrlIntoInput(rerunBtn.dataset.url, false);
+      startExtraction();
+      return;
+    }
+
+    if (isExtracting) {
+      showToast("Stop the current extraction before reopening a saved video.");
+      return;
+    }
+    reopenSnapshot(item.dataset.key, item.dataset.url);
   });
+}
+
+function loadUrlIntoInput(url, refreshPreview = true) {
+  if (!url) return;
+  urlInput.value = url;
+  if (refreshPreview) {
+    urlInput.dispatchEvent(new Event("input"));
+  } else {
+    videoPreview.style.display = "none";
+  }
+  urlInput.focus();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// IndexedDB storage for saved extraction results
+function openSnapshotDb() {
+  if (!("indexedDB" in window)) {
+    return Promise.reject(new Error("IndexedDB is unavailable in this browser."));
+  }
+  if (!snapshotDbPromise) {
+    snapshotDbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(SNAPSHOT_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) {
+          db.createObjectStore(SNAPSHOT_STORE, { keyPath: "key" });
+        }
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          snapshotDbPromise = null;
+        };
+        resolve(db);
+      };
+      request.onerror = () => {
+        snapshotDbPromise = null;
+        reject(request.error || new Error("Could not open snapshot storage."));
+      };
+      request.onblocked = () => {
+        snapshotDbPromise = null;
+        reject(new Error("Snapshot storage is blocked by another tab."));
+      };
+    });
+  }
+  return snapshotDbPromise;
+}
+
+async function saveSnapshot(snapshot) {
+  const db = await openSnapshotDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(SNAPSHOT_STORE, "readwrite");
+    tx.objectStore(SNAPSHOT_STORE).put(snapshot);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("Could not save snapshot."));
+    tx.onabort = () => reject(tx.error || new Error("Snapshot save was aborted."));
+  });
+}
+
+async function getSnapshot(key) {
+  const db = await openSnapshotDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SNAPSHOT_STORE, "readonly");
+    const request = tx.objectStore(SNAPSHOT_STORE).get(key);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not read snapshot."));
+  });
+}
+
+async function deleteSnapshots(keys) {
+  if (!keys.length) return;
+  const db = await openSnapshotDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(SNAPSHOT_STORE, "readwrite");
+    const store = tx.objectStore(SNAPSHOT_STORE);
+    keys.forEach((key) => store.delete(key));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("Could not delete snapshot."));
+    tx.onabort = () => reject(tx.error || new Error("Snapshot deletion was aborted."));
+  });
+}
+
+async function clearSnapshots() {
+  const db = await openSnapshotDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(SNAPSHOT_STORE, "readwrite");
+    tx.objectStore(SNAPSHOT_STORE).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("Could not clear snapshots."));
+    tx.onabort = () => reject(tx.error || new Error("Snapshot clear was aborted."));
+  });
+}
+
+async function reopenSnapshot(key, fallbackUrl) {
+  if (isExtracting) {
+    showToast("Stop the current extraction before reopening a saved video.");
+    return;
+  }
+  await snapshotWriteQueue;
+  let snapshot = null;
+  try {
+    snapshot = await getSnapshot(key);
+  } catch (err) {
+    console.warn("Could not read saved extraction snapshot:", err);
+  }
+  if (isExtracting) return;
+
+  if (!snapshot) {
+    loadUrlIntoInput(fallbackUrl, true);
+    showToast("Saved results are no longer available. The video link was loaded instead.", 4200);
+    return;
+  }
+  restoreSnapshot(snapshot, fallbackUrl);
+}
+
+function restoreSnapshot(snapshot, fallbackUrl) {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  streamToken++;
+  clearInterval(timerInterval);
+  isExtracting = false;
+  recordedThisRun = true;
+  startTime = null;
+
+  const key = snapshot.key || snapshot.video_id || snapshot.url || fallbackUrl;
+  const meta = { ...(snapshot.metadata || {}) };
+  const savedMeta = loadHistory().find((entry) => historyEntryKey(entry) === key);
+  if (!meta.video_id && snapshot.video_id) meta.video_id = snapshot.video_id;
+  if (!meta.title) meta.title = snapshot.title || savedMeta?.title || fallbackUrl || "Saved video";
+  if (!meta.uploader && savedMeta) meta.uploader = savedMeta.uploader;
+
+  const url = snapshot.url || fallbackUrl || meta.watch_url || "";
+  const users = Array.isArray(snapshot.users) ? snapshot.users.slice() : [];
+
+  currentRunUrl = url;
+  resultMetadata = meta;
+  extractedUsers = users;
+  matchingRows = 0;
+  tableBody.innerHTML = "";
+  tableSearch.value = "";
+
+  if (url) urlInput.value = url;
+  showVideoPreview(meta);
+
+  resultsToolbar.hidden = false;
+  resultsVideo.hidden = false;
+  resultsVideo.textContent = meta.title;
+  resultsVideo.href = meta.watch_url
+    || (meta.video_id
+      ? `https://www.youtube.com/watch?v=${encodeURIComponent(meta.video_id)}`
+      : (url || "#"));
+  runError.textContent = "";
+  runError.hidden = true;
+
+  extractBtn.disabled = false;
+  extractBtn.style.display = "inline-flex";
+  stopBtn.style.display = "none";
+
+  statsSection.style.display = "flex";
+  progressBar.parentElement.hidden = true;
+  progressBar.style.width = "100%";
+  statCount.textContent = users.length.toLocaleString();
+  const elapsed = Number(snapshot.elapsed_seconds);
+  statTime.textContent = Number.isFinite(elapsed) && elapsed >= 0 ? `${elapsed.toFixed(1)}s` : "—";
+  const rate = Number(snapshot.rate);
+  statSpeed.textContent = Number.isFinite(rate) && rate >= 0 ? String(rate) : "—";
+  statStatus.textContent = "Saved";
+  statStatus.dataset.state = "done";
+
+  users.forEach((user, index) => appendTableRow(user, index + 1));
+  updateResultState();
+  showToast(`Reopened ${users.length.toLocaleString()} saved usernames.`);
 }
 
 // Recent extraction history (stored in the browser)
@@ -178,22 +375,56 @@ function saveHistory(entries) {
   }
 }
 
+function historyEntryKey(entry) {
+  return entry.key || entry.video_id || entry.url;
+}
+
 function recordHistory(meta, fallbackUrl) {
   if (recordedThisRun) return;
   const url = meta?.watch_url || fallbackUrl;
   const title = meta?.title || fallbackUrl;
   if (!url) return;
+  const key = meta?.video_id || url;
+  const extractedAt = Date.now();
   const entry = {
+    key,
     video_id: meta?.video_id || "",
     url,
     title,
     uploader: meta?.uploader || "",
     thumbnail: meta?.thumbnail || "",
-    extracted_at: Date.now(),
+    count: extractedUsers.length,
+    extracted_at: extractedAt,
   };
-  const key = entry.video_id || entry.url;
-  const rest = loadHistory().filter((item) => (item.video_id || item.url) !== key);
-  saveHistory([entry, ...rest].slice(0, HISTORY_LIMIT));
+  const rest = loadHistory().filter((item) => historyEntryKey(item) !== key);
+  const next = [entry, ...rest];
+  saveHistory(next.slice(0, HISTORY_LIMIT));
+  const dropped = next.slice(HISTORY_LIMIT);
+
+  const elapsedSeconds = startTime ? (Date.now() - startTime) / 1000 : null;
+  const streamedRate = parseFloat(statSpeed.textContent);
+  const rate = Number.isFinite(streamedRate) && streamedRate >= 0
+    ? streamedRate
+    : (elapsedSeconds && elapsedSeconds > 0 ? extractedUsers.length / elapsedSeconds : 0);
+  const snapshot = {
+    key,
+    title,
+    url,
+    video_id: entry.video_id,
+    metadata: { ...(meta || {}) },
+    users: extractedUsers.slice(),
+    count: extractedUsers.length,
+    elapsed_seconds: elapsedSeconds,
+    rate: Number(rate.toFixed(1)),
+    saved_at: extractedAt,
+  };
+  snapshotWriteQueue = snapshotWriteQueue
+    .then(async () => {
+      if (dropped.length) await deleteSnapshots(dropped.map(historyEntryKey));
+      await saveSnapshot(snapshot);
+    })
+    .catch((err) => console.warn("Could not save extraction snapshot:", err));
+
   recordedThisRun = true;
   renderHistory();
 }
@@ -217,17 +448,35 @@ function renderHistory() {
   historyList.replaceChildren();
 
   entries.forEach((entry) => {
+    const key = historyEntryKey(entry);
     const li = document.createElement("li");
+    li.className = "history-item-row";
+
     const button = document.createElement("button");
     button.type = "button";
     button.className = "history-item";
     button.dataset.url = entry.url;
-    button.title = `Use "${entry.title}"`;
+    button.dataset.key = key;
+    button.title = `Reopen saved results for "${entry.title}"`;
+    button.setAttribute("aria-label", `Reopen saved results for ${entry.title}`);
+
+    const rerunBtn = document.createElement("button");
+    rerunBtn.type = "button";
+    rerunBtn.className = "btn btn-ghost btn-xs history-rerun";
+    rerunBtn.dataset.url = entry.url;
+    rerunBtn.textContent = "Re-run";
+    rerunBtn.title = `Extract again from "${entry.title}"`;
+    rerunBtn.setAttribute("aria-label", `Extract again from ${entry.title}`);
 
     const thumb = entry.thumbnail
       ? `<img class="history-thumb" src="${escapeHtml(entry.thumbnail)}" alt="" loading="lazy" onerror="this.remove()">`
       : `<span class="history-thumb history-thumb-fallback" aria-hidden="true"></span>`;
-    const metaParts = [entry.uploader, historyTime(entry.extracted_at)].filter(Boolean);
+    const count = Number(entry.count);
+    const metaParts = [
+      entry.uploader,
+      Number.isFinite(count) ? `${count.toLocaleString()} rows` : "",
+      historyTime(entry.extracted_at),
+    ].filter(Boolean);
 
     button.innerHTML = `
       ${thumb}
@@ -236,7 +485,7 @@ function renderHistory() {
         <span class="history-meta">${escapeHtml(metaParts.join(" · "))}</span>
       </span>
     `;
-    li.appendChild(button);
+    li.append(button, rerunBtn);
     historyList.appendChild(li);
   });
 }
@@ -257,9 +506,10 @@ async function fetchVideoPreview(url) {
 function showVideoPreview(meta) {
   prevThumb.hidden = !meta.thumbnail;
   if (meta.thumbnail) prevThumb.src = meta.thumbnail;
-  prevTitle.textContent = meta.title;
-  prevChannel.textContent = meta.uploader;
-  prevLink.href = meta.watch_url || `https://www.youtube.com/watch?v=${encodeURIComponent(meta.video_id)}`;
+  prevTitle.textContent = meta.title || "Video";
+  prevChannel.textContent = meta.uploader || "";
+  prevLink.href = meta.watch_url
+    || (meta.video_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(meta.video_id)}` : "#");
   videoPreview.style.display = "flex";
 }
 
@@ -504,9 +754,30 @@ function csvSafeValue(value) {
   return text;
 }
 
-function filterRow(row, user, query) {
-  row.hidden = Boolean(query) && ![user.author, user.text, user.channel_id, user.likes, user.is_reply ? "Reply" : "Top"]
+function currentSearchQuery() {
+  return tableSearch.value.trim().toLowerCase();
+}
+
+function userMatchesQuery(user, query) {
+  if (!query) return true;
+  return [user.author, user.text, user.channel_id, user.likes, user.is_reply ? "Reply" : "Top"]
     .some(value => String(value || "").toLowerCase().includes(query));
+}
+
+// Users currently shown in the table. Copy, export and raffle actions use this
+// list so an active filter always scopes what the user acts on.
+function visibleUsers() {
+  const query = currentSearchQuery();
+  if (!query) return extractedUsers.slice();
+  return extractedUsers.filter((user) => userMatchesQuery(user, query));
+}
+
+function filterLabel() {
+  return currentSearchQuery() ? " matching" : "";
+}
+
+function filterRow(row, user, query) {
+  row.hidden = !userMatchesQuery(user, query);
   if (!row.hidden) matchingRows++;
 }
 
@@ -544,29 +815,40 @@ function setupActionListeners() {
     if (button) copyText(button.dataset.author, `Copied ${button.dataset.author}`);
   });
 
-  // Copy Dropdown Options
+  // Copy Dropdown Options (respect the active table filter)
   document.getElementById("copy-handles-btn").addEventListener("click", () => {
     if (!extractedUsers.length) return showToast("No usernames to copy.");
-    const handles = extractedUsers.map((u) => u.author).join("\n");
-    copyText(handles, `Copied ${extractedUsers.length.toLocaleString()} handles.`);
+    const users = visibleUsers();
+    if (!users.length) return showToast("No usernames match the current filter.");
+    const handles = users.map((u) => u.author).join("\n");
+    copyText(handles, `Copied ${users.length.toLocaleString()}${filterLabel()} handles.`);
   });
 
   document.getElementById("copy-clean-btn").addEventListener("click", () => {
     if (!extractedUsers.length) return showToast("No usernames to copy.");
-    const clean = extractedUsers.map((u) => u.username).join("\n");
-    copyText(clean, `Copied ${extractedUsers.length.toLocaleString()} usernames.`);
+    const users = visibleUsers();
+    if (!users.length) return showToast("No usernames match the current filter.");
+    const clean = users.map((u) => u.username).join("\n");
+    copyText(clean, `Copied ${users.length.toLocaleString()}${filterLabel()} usernames.`);
   });
 
   document.getElementById("copy-urls-btn").addEventListener("click", () => {
     if (!extractedUsers.length) return showToast("No profile URLs to copy.");
-    const urls = extractedUsers.map((u) => u.profile_url).join("\n");
-    copyText(urls, `Copied ${extractedUsers.length.toLocaleString()} profile URLs.`);
+    const users = visibleUsers();
+    const urls = users.map((u) => u.profile_url).filter(Boolean);
+    if (!urls.length) {
+      return showToast(users.length ? "No profile URLs match the current filter." : "No profile URLs to copy.");
+    }
+    copyText(urls.join("\n"), `Copied ${urls.length.toLocaleString()}${filterLabel()} profile URLs.`);
   });
 
   document.getElementById("copy-channels-btn").addEventListener("click", () => {
-    const channels = extractedUsers.map((u) => u.channel_id).filter(Boolean);
-    if (!channels.length) return showToast("No channel IDs to copy.");
-    copyText(channels.join("\n"), `Copied ${channels.length.toLocaleString()} channel IDs.`);
+    if (!extractedUsers.length) return showToast("No channel IDs to copy.");
+    const channels = visibleUsers().map((u) => u.channel_id).filter(Boolean);
+    if (!channels.length) {
+      return showToast(currentSearchQuery() ? "No channel IDs match the current filter." : "No channel IDs to copy.");
+    }
+    copyText(channels.join("\n"), `Copied ${channels.length.toLocaleString()}${filterLabel()} channel IDs.`);
   });
 
   // Direct CSV Download Button
@@ -614,9 +896,11 @@ function closeDropdown(restoreFocus = false) {
 // CSV Export
 function exportCSV() {
   if (extractedUsers.length > 0) {
+    const users = visibleUsers();
+    if (!users.length) return showToast("No rows match the current filter to export.");
     const headers = ["Index", "Author", "Clean Username", "Channel ID", "Profile URL", "Likes", "Type", "Date", "Comment"];
     const cell = (value) => `"${csvSafeValue(value).replace(/"/g, '""')}"`;
-    const rows = extractedUsers.map((u, i) => [
+    const rows = users.map((u, i) => [
       i + 1,
       cell(u.author),
       cell(u.username),
@@ -631,8 +915,8 @@ function exportCSV() {
     const csvContent = "\uFEFF" + [headers.join(","), ...rows.map(r => r.join(","))].join("\r\n");
     const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.csv`;
-    downloadBlob(csvContent, "text/csv;charset=utf-8;", filename, "/api/download/csv", { users: extractedUsers, video_id: videoId });
-    showToast("CSV download started.");
+    downloadBlob(csvContent, "text/csv;charset=utf-8;", filename, "/api/download/csv", { users, video_id: videoId });
+    showToast(`CSV download started (${users.length.toLocaleString()}${filterLabel()} rows).`);
   } else {
     // If table is empty, check if user has entered a video URL
     const url = urlInput.value.trim();
@@ -654,11 +938,13 @@ function exportCSV() {
 // JSON Export
 function exportJSON() {
   if (extractedUsers.length > 0) {
-    const dataStr = JSON.stringify(extractedUsers, null, 2);
+    const users = visibleUsers();
+    if (!users.length) return showToast("No rows match the current filter to export.");
+    const dataStr = JSON.stringify(users, null, 2);
     const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.json`;
-    downloadBlob(dataStr, "application/json;charset=utf-8;", filename, "/api/download/json", { users: extractedUsers, video_id: videoId });
-    showToast("JSON download started.");
+    downloadBlob(dataStr, "application/json;charset=utf-8;", filename, "/api/download/json", { users, video_id: videoId });
+    showToast(`JSON download started (${users.length.toLocaleString()}${filterLabel()} rows).`);
   } else {
     const url = urlInput.value.trim();
     if (url) {
@@ -675,11 +961,13 @@ function exportJSON() {
 // TXT Export
 function exportTXT() {
   if (extractedUsers.length > 0) {
-    const content = extractedUsers.map(u => u.author).join("\n");
+    const users = visibleUsers();
+    if (!users.length) return showToast("No rows match the current filter to export.");
+    const content = users.map(u => u.author).join("\n");
     const videoId = resultMetadata?.video_id || "list";
     const filename = `youtube_usernames_${videoId}.txt`;
-    downloadBlob(content, "text/plain;charset=utf-8;", filename, "/api/download/txt", { users: extractedUsers, video_id: videoId });
-    showToast("Text download started.");
+    downloadBlob(content, "text/plain;charset=utf-8;", filename, "/api/download/txt", { users, video_id: videoId });
+    showToast(`Text download started (${users.length.toLocaleString()}${filterLabel()} rows).`);
   } else {
     const url = urlInput.value.trim();
     if (url) {
@@ -754,11 +1042,22 @@ function creatorIdentity() {
 
 function setupRaffleListeners() {
   let creator;
+  let raffleSourceUsers = [];
+  let raffleWasFiltered = false;
   raffleBtn.addEventListener("click", () => {
     if (!extractedUsers.length) {
       showToast("Extract usernames before picking a winner.");
       return;
     }
+    raffleSourceUsers = visibleUsers();
+    if (!raffleSourceUsers.length) {
+      showToast("No usernames match the current filter.");
+      return;
+    }
+    raffleWasFiltered = Boolean(currentSearchQuery());
+    raffleDesc.textContent = raffleWasFiltered
+      ? `Each matching commenter gets one entry (${raffleSourceUsers.length.toLocaleString()} of ${extractedUsers.length.toLocaleString()} rows).`
+      : "Each commenter gets one entry.";
     creator = creatorIdentity();
     excludeCreatorCheck.disabled = !creator;
     document.getElementById("creator-label").textContent = creator
@@ -782,7 +1081,7 @@ function setupRaffleListeners() {
   raffleForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const uniqueUsers = new Map();
-    for (const user of extractedUsers) {
+    for (const user of raffleSourceUsers) {
       const handle = user.author.toLowerCase();
       const isCreator = creator?.handle === handle || (user.channel_id && creator?.channelId === user.channel_id);
       if (excludeCreatorCheck.checked && isCreator) continue;
@@ -826,7 +1125,7 @@ function setupRaffleListeners() {
     });
 
     winnersContainer.hidden = false;
-    drawMessage.textContent = `${count} winner${count === 1 ? "" : "s"} selected from ${eligible.length} eligible commenters.`;
+    drawMessage.textContent = `${count} winner${count === 1 ? "" : "s"} selected from ${eligible.length} eligible ${raffleWasFiltered ? "matching " : ""}commenters.`;
     drawMessage.hidden = false;
   });
 }

@@ -436,11 +436,19 @@ summary:focus-visible,
   list-style: none;
 }
 
+.history-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .history-item {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1;
   width: 100%;
+  min-width: 0;
   padding: 6px 8px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -452,6 +460,10 @@ summary:focus-visible,
 
 .history-item:hover {
   background: var(--sunken);
+}
+
+.history-rerun {
+  flex: 0 0 auto;
 }
 
 .history-thumb {
