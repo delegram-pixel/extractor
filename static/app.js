@@ -12,6 +12,11 @@ let timerInterval = null;
 let currentLimit = 100;
 let isExtracting = false;
 let streamToken = 0;
+let recordedThisRun = false;
+let currentRunUrl = "";
+
+const HISTORY_KEY = "yt-extractor-history-v1";
+const HISTORY_LIMIT = 8;
 
 // DOM Elements
 const urlInput = document.getElementById("video-url");
@@ -66,6 +71,11 @@ const drawMessage = document.getElementById("draw-message");
 const winnersContainer = document.getElementById("raffle-winners-container");
 const winnersList = document.getElementById("winners-list");
 
+// History
+const historySection = document.getElementById("history-section");
+const historyList = document.getElementById("history-list");
+const historyClearBtn = document.getElementById("history-clear-btn");
+
 // Toast
 const toast = document.getElementById("toast");
 let toastTimeout;
@@ -75,6 +85,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupInputListeners();
   setupActionListeners();
   setupRaffleListeners();
+  renderHistory();
 });
 
 // Toast notification helper
@@ -133,6 +144,101 @@ function setupInputListeners() {
 
   extractBtn.addEventListener("click", startExtraction);
   stopBtn.addEventListener("click", stopExtraction);
+
+  historyClearBtn.addEventListener("click", () => {
+    saveHistory([]);
+    renderHistory();
+  });
+
+  historyList.addEventListener("click", (e) => {
+    const item = e.target.closest(".history-item");
+    if (!item) return;
+    urlInput.value = item.dataset.url;
+    urlInput.dispatchEvent(new Event("input"));
+    urlInput.focus();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+
+// Recent extraction history (stored in the browser)
+function loadHistory() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((entry) => entry && entry.url) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(entries) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries));
+  } catch {
+    // Storage may be unavailable (private mode or quota); history is best-effort.
+  }
+}
+
+function recordHistory(meta, fallbackUrl) {
+  if (recordedThisRun) return;
+  const url = meta?.watch_url || fallbackUrl;
+  const title = meta?.title || fallbackUrl;
+  if (!url) return;
+  const entry = {
+    video_id: meta?.video_id || "",
+    url,
+    title,
+    uploader: meta?.uploader || "",
+    thumbnail: meta?.thumbnail || "",
+    extracted_at: Date.now(),
+  };
+  const key = entry.video_id || entry.url;
+  const rest = loadHistory().filter((item) => (item.video_id || item.url) !== key);
+  saveHistory([entry, ...rest].slice(0, HISTORY_LIMIT));
+  recordedThisRun = true;
+  renderHistory();
+}
+
+function historyTime(ts) {
+  const diff = Date.now() - Number(ts || 0);
+  if (!Number.isFinite(diff) || diff < 0) return "";
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(Number(ts)).toLocaleDateString();
+}
+
+function renderHistory() {
+  const entries = loadHistory();
+  historySection.hidden = entries.length === 0;
+  historyList.replaceChildren();
+
+  entries.forEach((entry) => {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "history-item";
+    button.dataset.url = entry.url;
+    button.title = `Use "${entry.title}"`;
+
+    const thumb = entry.thumbnail
+      ? `<img class="history-thumb" src="${escapeHtml(entry.thumbnail)}" alt="" loading="lazy" onerror="this.remove()">`
+      : `<span class="history-thumb history-thumb-fallback" aria-hidden="true"></span>`;
+    const metaParts = [entry.uploader, historyTime(entry.extracted_at)].filter(Boolean);
+
+    button.innerHTML = `
+      ${thumb}
+      <span class="history-info">
+        <span class="history-title">${escapeHtml(entry.title)}</span>
+        <span class="history-meta">${escapeHtml(metaParts.join(" · "))}</span>
+      </span>
+    `;
+    li.appendChild(button);
+    historyList.appendChild(li);
+  });
 }
 
 // Fetch preview without starting extraction
@@ -171,6 +277,8 @@ function startExtraction() {
     return;
   }
   isExtracting = true;
+  recordedThisRun = false;
+  currentRunUrl = url;
 
   // Clear previous results
   extractedUsers = [];
@@ -270,6 +378,7 @@ function startExtraction() {
     statStatus.textContent = "Complete";
     statStatus.dataset.state = "done";
     progressBar.style.width = "100%";
+    recordHistory(resultMetadata, url);
     // Close explicitly so EventSource cannot auto-reconnect and re-run the
     // extraction (which would append duplicate users).
     finishExtraction();
@@ -300,6 +409,7 @@ window.addEventListener("beforeunload", () => {
 function stopExtraction() {
   statStatus.textContent = "Stopped";
   statStatus.dataset.state = "stopped";
+  if (extractedUsers.length > 0) recordHistory(resultMetadata, currentRunUrl);
   finishExtraction();
 }
 
